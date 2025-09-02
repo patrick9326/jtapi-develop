@@ -6,6 +6,9 @@ import org.springframework.stereotype.Service;
 import javax.telephony.*;
 import javax.telephony.callcontrol.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
@@ -29,6 +32,10 @@ public class UnifiedPhoneService {
     
     @Autowired
     private SseService sseService;
+    
+    // 狀態監控備用機制
+    private final ScheduledExecutorService stateMonitor = Executors.newScheduledThreadPool(1);
+    private final Map<String, Map<String, LineState>> lastKnownStates = new ConcurrentHashMap<>();
     
     /**
      * 話機線路狀態
@@ -136,6 +143,13 @@ public class UnifiedPhoneService {
     // 每個分機的話機狀態
     private final ConcurrentHashMap<String, PhoneState> phoneStates = new ConcurrentHashMap<>();
     
+    // 在服務啟動時開始狀態監控
+    public UnifiedPhoneService() {
+        // 每3秒檢查一次狀態變化（作為 CallCtl 事件的備用）
+        stateMonitor.scheduleWithFixedDelay(this::monitorStateChanges, 5, 3, TimeUnit.SECONDS);
+        System.out.println("[STATE_MONITOR] 狀態監控備用機制已啟動");
+    }
+    
     // ========================================
     // 基本通話功能（像話機上的接聽/掛斷鍵）
     // ========================================
@@ -168,6 +182,9 @@ public class UnifiedPhoneService {
             answerLine(extension, ringingLine);
             ringingLine.state = LineState.TALKING;
             phone.activeLine = ringingLine.lineId;
+            
+            // *** SSE通知 ***: 接聽成功後立即通知前端刷新狀態
+            sendPhoneStateChangeEvent(extension, "answer", "線路 " + ringingLine.lineId + " 已接聽");
             
             return "線路 " + ringingLine.lineId + " 接聽：" + ringingLine.getDisplayName();
             
@@ -464,6 +481,9 @@ public class UnifiedPhoneService {
             heldLine.state = LineState.TALKING;
             phone.activeLine = heldLine.lineId;
             
+            // *** SSE通知 ***: Unhold成功後通知前端刷新狀態
+            sendPhoneStateChangeEvent(extension, "unhold", "線路 " + heldLine.lineId + " 已恢復");
+            
             return "線路 " + heldLine.lineId + " 已恢復：" + heldLine.getDisplayName();
             
         } catch (Exception e) {
@@ -572,6 +592,9 @@ public class UnifiedPhoneService {
             unholdLine(extension, targetLine);
             targetLine.state = LineState.TALKING;
             phone.activeLine = lineId;
+            
+            // *** SSE通知 ***: Unhold成功後通知前端刷新狀態
+            sendPhoneStateChangeEvent(extension, "unhold", "線路 " + lineId + " 已恢復");
             
             return "線路 " + lineId + " 已Unhold：" + targetLine.getDisplayName();
             
@@ -2351,6 +2374,94 @@ public class UnifiedPhoneService {
             }
         }
         return false;
+    }
+    
+    /**
+     * 狀態監控備用機制 - 定期檢查所有分機的狀態變化
+     */
+    private void monitorStateChanges() {
+        try {
+            for (String extension : phoneStates.keySet()) {
+                checkExtensionStateChanges(extension);
+            }
+        } catch (Exception e) {
+            System.err.println("[STATE_MONITOR] 監控狀態變化時發生錯誤: " + e.getMessage());
+        }
+    }
+    
+    /**
+     * 檢查單一分機的狀態變化
+     */
+    private void checkExtensionStateChanges(String extension) {
+        try {
+            PhoneState phone = phoneStates.get(extension);
+            if (phone == null || phone.lines.isEmpty()) return;
+            
+            // 獲取當前的線路狀態快照
+            Map<String, LineState> currentStates = new HashMap<>();
+            for (PhoneLine line : phone.lines) {
+                // 從 JTAPI 獲取真實狀態
+                LineState realState = getRealLineStateFromJTAPI(line);
+                if (realState != null) {
+                    currentStates.put(line.lineId, realState);
+                }
+            }
+            
+            // 與上次記錄的狀態比較
+            Map<String, LineState> lastStates = lastKnownStates.get(extension);
+            if (lastStates == null) {
+                lastKnownStates.put(extension, currentStates);
+                return;
+            }
+            
+            // 檢查變化
+            for (Map.Entry<String, LineState> entry : currentStates.entrySet()) {
+                String lineId = entry.getKey();
+                LineState currentState = entry.getValue();
+                LineState lastState = lastStates.get(lineId);
+                
+                if (lastState != null && lastState != currentState) {
+                    // 狀態有變化，發送 SSE
+                    String actionType = getActionTypeFromStateChange(lastState, currentState);
+                    String message = "線路 " + lineId + " 狀態: " + getLineStateDisplay(lastState) + " → " + getLineStateDisplay(currentState);
+                    sendPhoneStateChangeEvent(extension, actionType, message);
+                    System.out.println("[STATE_MONITOR] 偵測到狀態變化: " + extension + " - " + message);
+                }
+            }
+            
+            // 更新記錄的狀態
+            lastKnownStates.put(extension, currentStates);
+            
+        } catch (Exception e) {
+            System.err.println("[STATE_MONITOR] 檢查分機 " + extension + " 狀態變化失敗: " + e.getMessage());
+        }
+    }
+    
+    /**
+     * 從 JTAPI 獲取線路的真實狀態
+     */
+    private LineState getRealLineStateFromJTAPI(PhoneLine line) {
+        try {
+            if (line.call == null) return null;
+            
+            Connection[] connections = line.call.getConnections();
+            if (connections == null || connections.length == 0) return null;
+            
+            for (Connection connection : connections) {
+                TerminalConnection[] termConns = connection.getTerminalConnections();
+                if (termConns != null) {
+                    for (TerminalConnection termConn : termConns) {
+                        if (termConn instanceof CallControlTerminalConnection) {
+                            CallControlTerminalConnection ccTermConn = (CallControlTerminalConnection) termConn;
+                            return mapTerminalConnectionToLineState(ccTermConn);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("[STATE_MONITOR] 獲取線路 " + line.lineId + " 真實狀態失敗: " + e.getMessage());
+        }
+        return null;
     }
     
     /**

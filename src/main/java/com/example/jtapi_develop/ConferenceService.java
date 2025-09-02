@@ -100,6 +100,8 @@ public class ConferenceService {
                                 CallControlTerminalConnection ccTermConn = (CallControlTerminalConnection) termConn;
                                 ccTermConn.hold();
                                 System.out.println("[CONFERENCE] 原始通話已保持，" + originalParticipant + " 進入等待");
+                                // 發送 SSE 事件
+                                sendHoldUnholdEvent(hostExtension, "hold", "會議時原始通話已保持");
                                 break;
                             }
                         }
@@ -251,6 +253,8 @@ public class ConferenceService {
                         cctc.unhold();
                         Thread.sleep(1000); // 等待狀態變更
                         debugInfo.append("✅ 原始通話已恢復\n");
+                        // 發送 SSE 事件
+                        sendHoldUnholdEvent(session.hostExtension, "unhold", "會議建立時原始通話已恢復");
                     } catch (Exception e) {
                         debugInfo.append("⚠️ 恢復原始通話時發生錯誤: ").append(e.getMessage()).append("\n");
                     }
@@ -499,6 +503,8 @@ public class ConferenceService {
                                 if (ccTermConn.getCallControlState() == CallControlTerminalConnection.HELD) {
                                     ccTermConn.unhold();
                                     System.out.println("[CONFERENCE] 原始通話已恢復");
+                                    // 發送 SSE 事件
+                                    sendHoldUnholdEvent(session.hostExtension, "unhold", "會議結束，原始通話已恢復");
                                     break;
                                 }
                             }
@@ -824,6 +830,24 @@ public class ConferenceService {
             case CallControlTerminalConnection.UNKNOWN: return "UNKNOWN";
             case CallControlTerminalConnection.INUSE: return "INUSE";
             default: return "UNKNOWN(" + state + ")";
+        }
+    }
+    
+    /**
+     * 發送 Hold/Unhold SSE 事件到前端
+     */
+    private void sendHoldUnholdEvent(String extension, String action, String message) {
+        try {
+            Map<String, String> eventData = new HashMap<>();
+            eventData.put("action", action);
+            eventData.put("extension", extension);
+            eventData.put("message", message);
+            eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+            
+            sseService.sendEvent(extension, "phone_event", eventData);
+            System.out.println("[CONFERENCE_SSE] 發送事件到分機 " + extension + ": " + action + " - " + message);
+        } catch (Exception e) {
+            System.err.println("[CONFERENCE_SSE] 發送SSE事件失敗: " + e.getMessage());
         }
     }
 }

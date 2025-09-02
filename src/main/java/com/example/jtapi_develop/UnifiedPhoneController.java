@@ -30,6 +30,9 @@ public class UnifiedPhoneController {
     
     @Autowired
     private MonitorService monitorService;
+    
+    @Autowired
+    private CSTALogMonitor cstaLogMonitor;
     // ========================================
     // 測試和診斷
     // ========================================
@@ -629,6 +632,26 @@ public class UnifiedPhoneController {
         return phoneService.hangupSpecificLine(ext, lineId);
     }
     
+    /**
+     * 自動觸發來電CSTA Hold事件檢測（用於來電情況）
+     * GET /api/unified-phone/auto-csta-hold
+     */
+    @GetMapping("/auto-csta-hold")
+    public String autoCSTAHold() {
+        cstaLogMonitor.triggerHoldDetection();
+        return "✅ 已自動觸發來電CSTA Hold檢測，SSE已推送";
+    }
+    
+    /**
+     * 自動觸發來電CSTA Unhold事件檢測（用於來電情況）
+     * GET /api/unified-phone/auto-csta-unhold
+     */
+    @GetMapping("/auto-csta-unhold") 
+    public String autoCSTAUnhold() {
+        cstaLogMonitor.triggerUnholdDetection();
+        return "✅ 已自動觸發來電CSTA Unhold檢測，SSE已推送";
+    }
+
     /**
      * 測試監聽面板SSE功能
      * GET /api/unified-phone/test-monitor-sse?ext=1420

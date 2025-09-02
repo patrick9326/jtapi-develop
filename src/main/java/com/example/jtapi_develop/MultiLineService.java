@@ -8,12 +8,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.HashMap;
 
 @Service
 public class MultiLineService {
     
     @Autowired
     private PhoneCallService phoneCallService;
+    
+    @Autowired
+    private SseService sseService;
     
     /**
      * 通話線路狀態枚舉
@@ -362,6 +366,11 @@ public class MultiLineService {
                                 CallControlTerminalConnection ccTermConn = (CallControlTerminalConnection) termConn;
                                 if (ccTermConn.getCallControlState() == CallControlTerminalConnection.HELD) {
                                     ccTermConn.unhold();
+                                    System.out.println("[MULTILINE] 線路 " + targetLine.lineId + " 已Unhold");
+                                    
+                                    // *** 重要修復 ***: 發送 SSE 事件
+                                    sendHoldUnholdEvent(extension, "unhold", "線路 " + targetLine.lineId + " 已恢復");
+                                    System.out.println("[MULTILINE_SSE] 已發送 Unhold SSE 事件到分機 " + extension);
                                     break;
                                 }
                             }
@@ -796,6 +805,10 @@ public class MultiLineService {
                                     session.activeLineId = null;
                                 }
                                 System.out.println("[MULTILINE] 線路 " + line.lineId + " 已Hold");
+                                
+                                // *** 重要修復 ***: 發送 SSE 事件
+                                sendHoldUnholdEvent(session.extension, "hold", "線路 " + line.lineId + " 已保持");
+                                System.out.println("[MULTILINE_SSE] 已發送 Hold SSE 事件到分機 " + session.extension);
                                 return;
                             }
                         }
@@ -867,6 +880,25 @@ public class MultiLineService {
             case TerminalConnection.DROPPED: return "DROPPED";
             case TerminalConnection.UNKNOWN: return "UNKNOWN";
             default: return "UNKNOWN(" + state + ")";
+        }
+    }
+    
+    /**
+     * 發送 Hold/Unhold SSE 事件到前端
+     */
+    private void sendHoldUnholdEvent(String extension, String action, String message) {
+        try {
+            Map<String, String> eventData = new HashMap<>();
+            eventData.put("action", action);
+            eventData.put("extension", extension);
+            eventData.put("message", message);
+            eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+            
+            // 發送 phone_event 事件，讓前端刷新線路狀態
+            sseService.sendEvent(extension, "phone_event", eventData);
+            System.out.println("[MULTILINE_SSE] 發送事件到分機 " + extension + ": " + action + " - " + message);
+        } catch (Exception e) {
+            System.err.println("[MULTILINE_SSE] 發送SSE事件失敗: " + e.getMessage());
         }
     }
 }

@@ -16,8 +16,7 @@ public class TransferService {
     @Autowired
     private PhoneCallService phoneCallService;
     
-    
-     @Autowired
+    @Autowired
     private SseService sseService;
     
 
@@ -167,6 +166,8 @@ public class TransferService {
                                     CallControlTerminalConnection ccTermConn = (CallControlTerminalConnection) termConn;
                                     ccTermConn.hold();
                                     System.out.println("[ATTENDED_TRANSFER] 原始通話已保持");
+                                    // 發送 SSE 事件
+                                    sendHoldUnholdEvent(extension, "hold", "轉接時原始通話已保持");
                                     break;
                                 }
                             }
@@ -892,6 +893,8 @@ public String validateTransferReadiness(String extension) {
                                     if (ccTermConn.getCallControlState() == CallControlTerminalConnection.HELD) {
                                         ccTermConn.unhold();
                                         System.out.println("[ATTENDED_TRANSFER] 原始通話已恢復");
+                                        // 發送 SSE 事件
+                                        sendHoldUnholdEvent(session.transferringExtension, "unhold", "轉接取消，原始通話已恢復");
                                         break;
                                     }
                                 }
@@ -1401,6 +1404,24 @@ public String validateTransferReadiness(String extension) {
             return "一段轉接成功：" + originalCaller + " 的通話已轉接到分機 " + targetExtension + "（使用 conference 方法）";
         } else {
             throw new Exception("通話不支援會議功能");
+        }
+    }
+    
+    /**
+     * 發送 Hold/Unhold SSE 事件到前端
+     */
+    private void sendHoldUnholdEvent(String extension, String action, String message) {
+        try {
+            Map<String, String> eventData = new HashMap<>();
+            eventData.put("action", action);
+            eventData.put("extension", extension);
+            eventData.put("message", message);
+            eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+            
+            sseService.sendEvent(extension, "phone_event", eventData);
+            System.out.println("[TRANSFER_SSE] 發送事件到分機 " + extension + ": " + action + " - " + message);
+        } catch (Exception e) {
+            System.err.println("[TRANSFER_SSE] 發送SSE事件失敗: " + e.getMessage());
         }
     }
 }

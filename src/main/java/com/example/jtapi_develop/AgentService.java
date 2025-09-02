@@ -77,6 +77,9 @@ public class AgentService {
     private final java.util.concurrent.ConcurrentLinkedQueue<String> recentLogs = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final int MAX_LOGS = 100;
     
+    // 記錄每個Agent最後登入的分機 (AgentID -> Extension)
+    private final ConcurrentHashMap<String, String> agentLastLoginExtension = new ConcurrentHashMap<>();
+    
     // Agent狀態監聽器映射
     private final ConcurrentHashMap<String, javax.telephony.callcenter.AgentTerminalListener> agentListeners = new ConcurrentHashMap<>();
     
@@ -90,6 +93,9 @@ public class AgentService {
      * Agent 登入功能 - 使用 JTAPI AgentTerminal.addAgent() API
      */
     public String agentLogin(String extension, String agentId) {
+        // 先獲取該Agent之前登入的分機記錄（在覆蓋之前）
+        String previousLoginExt = agentLastLoginExtension.get(agentId);
+        
         try {
             logToMemory("[AGENT] 使用 AgentTerminal.addAgent() API 登入 Agent: " + agentId + " 在分機: " + extension);
             
@@ -123,6 +129,9 @@ public class AgentService {
                 eventData.put("agentId", agentId);
                 sseService.sendEvent(extension, "agent_event", eventData);
                 
+                // 登入成功，更新Agent最後登入的分機記錄
+                agentLastLoginExtension.put(agentId, extension);
+                logToMemory("[AGENT] 記錄 Agent " + agentId + " 成功登入分機: " + extension);
 
                 // 記錄登入成功日誌
                 logToMemory("[AGENT] Agent " + agentId + " API 登入成功");
@@ -134,6 +143,13 @@ public class AgentService {
             } else {
                 // 強制只使用 API 方式，不允許功能代碼備用方案
                 logToMemory("[AGENT] API 登入失敗，不使用功能代碼備用方案");
+                
+                // 顯示該Agent之前登入的分機資訊（失敗時不更新記錄）
+                String lastLoginInfo = "";
+                if (previousLoginExt != null && !previousLoginExt.equals(extension)) {
+                    lastLoginInfo = "\n\n💡 Agent " + agentId + " 之前登入的分機是: " + previousLoginExt;
+                }
+                
                 return "❌ Agent " + agentId + " API 登入失敗\n" +
                        "分機: " + extension + "\n" +
                        "必須解決 API 問題，不允許使用功能代碼\n" +
@@ -141,7 +157,8 @@ public class AgentService {
                        "- CTI 連線是否正常\n" +
                        "- AgentTerminal 是否支援\n" +
                        "- ACD Address 是否正確\n" +
-                       "- Agent 狀態管理邏輯";
+                       "- Agent 狀態管理邏輯" +
+                       lastLoginInfo;
                 
                 /* 註解掉功能代碼備用方案 - 強制純 API 方式
                 try {
@@ -200,6 +217,11 @@ public class AgentService {
             StackTraceElement[] stack = e.getStackTrace();
             if (stack.length > 0) {
                 errorDetail.append("錯誤位置: ").append(stack[0].toString()).append("\n");
+            }
+            
+            // 顯示該Agent之前登入的分機資訊（失敗時不更新記錄）
+            if (previousLoginExt != null && !previousLoginExt.equals(extension)) {
+                errorDetail.append("\n💡 Agent ").append(agentId).append(" 之前登入的分機是: ").append(previousLoginExt);
             }
             
             return errorDetail.toString();

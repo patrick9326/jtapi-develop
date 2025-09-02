@@ -52,7 +52,8 @@
       "Bash(taskkill:*)",
       "Bash(cmd /c:*)",
       "WebFetch(domain:)",
-      "Bash(tasklist)"
+      "Bash(tasklist)",
+      "Bash(tasklist:*)"
     ],
     "deny": []
   }

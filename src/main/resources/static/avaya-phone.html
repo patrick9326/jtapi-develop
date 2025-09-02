@@ -190,19 +190,34 @@
             color: white;
         }
 
-        /* 來電閃爍效果 */
-        .control-btn.answer.incoming-call {
-            animation: incomingCallBlink 1s infinite;
+        /* 主線條接聽按鈕狀態 - 與L1線路同步 */
+        .control-btn.answer.line-idle {
+            background: #6c757d;  /* 灰色 - 空閒 */
+            color: white;
+        }
+        
+        .control-btn.answer.line-ringing {
+            animation: mainLineRingingBlink 1s infinite;  /* 灰綠閃爍 - 來電 */
+        }
+        
+        .control-btn.answer.line-active {
+            background: #28a745;  /* 綠色 - 通話中 */
+            color: white;
+        }
+        
+        .control-btn.answer.line-hold {
+            background: #fd7e14;  /* 橙色 - Hold狀態 */
+            color: white;
         }
 
-        @keyframes incomingCallBlink {
+        @keyframes mainLineRingingBlink {
             0%, 50% { 
-                background: #28a745;
-                box-shadow: 0 0 20px rgba(40, 167, 69, 0.7);
+                background: #6c757d;  /* 灰色 */
+                color: white;
             }
             51%, 100% { 
-                background: #ffc107;
-                box-shadow: 0 0 20px rgba(255, 193, 7, 0.7);
+                background: #28a745;  /* 綠色 */
+                color: white;
             }
         }
 
@@ -822,7 +837,6 @@ async function login() {
                 }
 
                 // 2. 關閉SSE連接
-                stopAutoRefresh();
                 stopHeartbeat();
                 console.log('✅ SSE 連接已關閉');
 
@@ -1191,10 +1205,8 @@ function stopHeartbeat() {
                 // 初始化監聽列表
                 document.getElementById('extensionList').innerHTML = await getDefaultMonitorList();
                 await refreshMonitorList();
-                // startMonitorAutoRefresh(); // 停用定時刷新，改用純 SSE
             } else {
                 window.style.display = 'none';
-                stopMonitorAutoRefresh();
             }
         }
 
@@ -1202,7 +1214,6 @@ function stopHeartbeat() {
             document.getElementById('monitorWindow').style.display = 'block';
             document.getElementById('monitorStatus').style.display = 'block';
             await refreshMonitorList();
-            // startMonitorAutoRefresh(); // 停用定時刷新，改用純 SSE
         }
         
         // 獲取用戶可監聽的分機列表
@@ -1485,19 +1496,16 @@ function stopHeartbeat() {
             if (panel.style.display === 'none' || panel.style.display === '') {
                 panel.style.display = 'block';
                 await refreshLines();
-                startAutoRefresh();
             } else {
                 panel.style.display = 'none';
-                stopAutoRefresh();
             }
         }
 
         function closeMultiline() {
             document.getElementById('multilinePanel').style.display = 'none';
-            stopAutoRefresh();
         }
 
-        // 來電檢測 - 完全照多線控制的邏輯
+        // 主線條狀態檢測 - 與L1線路完全同步
         async function checkIncomingCallsStatus() {
             try {
                 const answerBtn = document.querySelector('.control-btn.answer');
@@ -1508,39 +1516,57 @@ function stopHeartbeat() {
                 const serverResponse = await fetch(`/api/unified-phone/server-lines?ext=${currentExtension}&_t=${timestamp}`);
                 const serverResult = await serverResponse.text();
                 
-                // 完全照多線面板 parseServerLinesToDisplay 的方式解析
-                let hasIncomingCall = false;
+                // 使用完全相同的邏輯解析L1線路狀態
+                let l1Status = 'idle';  // 預設空閒
                 const lines = serverResult.split('\n');
                 
                 for (let line of lines) {
-                    // 解析連線狀態：連線 1: 🔔 響鈴中 (RINGING)
-                    const connectionMatch = line.match(/連線\s+(\d+):\s*(.*)/);
+                    // 完全照多線面板的正則表達式和邏輯
+                    const connectionMatch = line.match(/連線\s+(\d+)(?:\s*\[LineID:\s*([^\]]+)\])?\s*:\s*(.*)/);
                     if (connectionMatch) {
-                        const connectionInfo = connectionMatch[2];
+                        const connectionNum = parseInt(connectionMatch[1]);
+                        const lineId = connectionMatch[2];
+                        const connectionInfo = connectionMatch[3];
                         
-                        // 和多線控制完全相同的檢查邏輯
-                        if (connectionInfo.includes('🔔') && connectionInfo.includes('響鈴中')) {
-                            hasIncomingCall = true;
+                        // 只處理L1線路（可能是連線1或lineId包含_L1）
+                        let isL1Line = false;
+                        if (connectionNum === 1) {
+                            isL1Line = true;  // 連線1默認是L1
+                        } else if (lineId && lineId.includes('_L1')) {
+                            isL1Line = true;  // 明確標示為L1的線路
+                        }
+                        
+                        if (isL1Line) {
+                            // 完全照多線面板的狀態判斷邏輯
+                            if (connectionInfo.includes('🟢') && connectionInfo.includes('通話中')) {
+                                l1Status = 'active';
+                            } else if (connectionInfo.includes('🔔') && connectionInfo.includes('響鈴中')) {
+                                l1Status = 'ringing';
+                            } else if (connectionInfo.includes('🟠') && connectionInfo.includes('[HELD]')) {
+                                l1Status = 'hold';  // Hold狀態
+                            } else {
+                                l1Status = 'idle';
+                            }
                             break;
                         }
                     }
                 }
                 
-                if (hasIncomingCall) {
-                    answerBtn.classList.add('incoming-call');
-                } else {
-                    answerBtn.classList.remove('incoming-call');
-                }
+                // 清除所有狀態class
+                answerBtn.classList.remove('line-idle', 'line-ringing', 'line-active', 'line-hold');
+                
+                // 根據L1狀態設定對應的class
+                answerBtn.classList.add('line-' + l1Status);
+                
+                console.log(`[主線條狀態] L1線路狀態: ${l1Status}`);
+                
             } catch (error) {
-                console.error('來電檢測失敗:', error);
+                console.error('主線條狀態檢測失敗:', error);
             }
         }
 
         // SSE 事件驅動更新
         
-        function startAutoRefresh() {
-           console.log('startAutoRefresh 已被新的 SSE 流程取代，此處不執行任何操作。');
-        }
 
         function stopAutoRefresh() {
             if (eventSource) {
@@ -1556,23 +1582,7 @@ function stopHeartbeat() {
             updateConnectionStatus('disconnected');
         }
 
-        function startMonitorAutoRefresh() {
-            // 清除任何現有的定時器
-            stopMonitorAutoRefresh();
-            
-            // 停用定時刷新，改用純 SSE 事件驅動
-            console.log('✅ 監聽列表使用 SSE 事件驅動，無需定時刷新');
-            
-            console.log('✅ 已開始監聽列表自動重整 (每1秒)');
-        }
 
-        function stopMonitorAutoRefresh() {
-            if (monitorRefreshInterval) {
-                clearInterval(monitorRefreshInterval);
-                monitorRefreshInterval = null;
-                console.log('⏹️ 已停止監聽列表自動重整');
-            }
-        }
 
         async function refreshLines() {
             try {
@@ -1880,7 +1890,7 @@ function stopHeartbeat() {
                     const response = await fetch(`/api/unified-phone/dial-on-line?ext=${currentExtension}&number=${number}&lineId=${lineId}`);
                     const result = await response.text();
                     // alert(result);
-                    setTimeout(() => refreshLines(), 1000);
+                    refreshLines();
                 } catch (error) {
                     alert('撥號失敗: ' + error.message);
                 }
@@ -1894,7 +1904,7 @@ function stopHeartbeat() {
                     const response = await fetch(`/api/unified-phone/dial?ext=${currentExtension}&number=${number}`);
                     const result = await response.text();
                     // alert(result);
-                    setTimeout(() => refreshLines(), 1000);
+                    refreshLines();
                 } catch (error) {
                     alert('撥號失敗: ' + error.message);
                 }
@@ -1908,7 +1918,7 @@ function stopHeartbeat() {
                 const response = await fetch(`/api/unified-phone/hold-line?ext=${currentExtension}&lineId=${encodeURIComponent(lineId)}`);
                 const result = await response.text();
                 // alert(result);
-                //setTimeout(() => refreshLines(), 1000);
+                refreshLines();
             } catch (error) {
                 alert('Hold失敗: ' + error.message);
             }
@@ -1921,7 +1931,7 @@ function stopHeartbeat() {
                 const response = await fetch(`/api/unified-phone/unhold-line?ext=${currentExtension}&lineId=${encodeURIComponent(lineId)}`);
                 const result = await response.text();
                 // alert(result);
-                //setTimeout(() => refreshLines(), 1000);
+                refreshLines();
             } catch (error) {
                 alert('取消Hold失敗: ' + error.message);
             }
@@ -1934,7 +1944,7 @@ function stopHeartbeat() {
                 const response = await fetch(`/api/unified-phone/hangup-line?ext=${currentExtension}&lineId=${encodeURIComponent(lineId)}`);
                 const result = await response.text();
                 // alert(result);
-                //setTimeout(() => refreshLines(), 1000);
+                refreshLines();
             } catch (error) {
                 alert('掛斷失敗: ' + error.message);
             }
@@ -1945,7 +1955,7 @@ function stopHeartbeat() {
                 const response = await fetch(`/api/unified-phone/answer?ext=${currentExtension}`);
                 const result = await response.text();
                 // alert(result);
-                //setTimeout(() => refreshLines(), 1000);
+                refreshLines();
             } catch (error) {
                 alert('接聽失敗: ' + error.message);
             }
@@ -1998,7 +2008,7 @@ function stopHeartbeat() {
             const response = await fetch(`/api/conference/leave?host=${currentExtension}`); 
             const result = await response.text();
             // alert(result);
-            //setTimeout(() => refreshLines(), 1000);
+            refreshLines();
             return;
         }
         
@@ -2038,7 +2048,7 @@ function stopHeartbeat() {
                     // alert(result);
                 }
                 
-               // setTimeout(() => refreshLines(), 1000);
+               refreshLines();
             } catch (error) {
                 alert('掛斷失敗: ' + error.message);
             }
@@ -2050,7 +2060,7 @@ function stopHeartbeat() {
                 const response = await fetch(`/api/unified-phone/answer?ext=${currentExtension}`);
                 const result = await response.text();
                 // alert(result);
-                setTimeout(() => refreshLines(), 1000);
+                refreshLines();
             } catch (error) {
                 alert('接聽失敗: ' + error.message);
             }
@@ -2083,6 +2093,8 @@ function stopHeartbeat() {
         let reconnectAttempts = 0;
         let maxReconnectAttempts = 10;
         let heartbeatInterval = null;
+        let lastHeartbeatTime = 0;
+        let connectionHealthInterval = null;
         
         function connectToSseEvents() {
             // 如果已有連接，先關閉
@@ -2093,6 +2105,9 @@ function stopHeartbeat() {
             // 清除之前的心跳檢測
             if (heartbeatInterval) {
                 clearInterval(heartbeatInterval);
+            }
+            if (connectionHealthInterval) {
+                clearInterval(connectionHealthInterval);
             }
 
             console.log(`[SSE] 正在連接到 /api/unified-phone/events?ext=${currentExtension} (嘗試 ${reconnectAttempts + 1})`);
@@ -2116,27 +2131,34 @@ function stopHeartbeat() {
                 const eventData = JSON.parse(event.data);
                 console.log('[SSE] 資料:', eventData);
 
-                console.log('[SSE] isLoggedIn 狀態:', isLoggedIn);
-                console.log('[SSE] currentExtension:', currentExtension);
-                console.log('[SSE] 事件來源分機:', eventData.extension);
+                // 強制接收所有SSE事件，不檢查登入狀態
+                // 1. 無論收到任何 phone_event (RINGING, DROPPED, HELD, ACTIVE 等)
+                //    都先執行畫面刷新，確保狀態同步。
+                refreshLines();
+                checkIncomingCallsStatus();
                 
-                if (isLoggedIn) {
-                    // 只在特定事件時才刷新，減少不必要的 API 請求
-                    if (eventData.eventType === 'RINGING' || eventData.eventType === 'DROPPED') {
-                        refreshLines();
-                        checkIncomingCallsStatus();
-                    }
+                // 2. 接著，只針對特定事件執行額外操作 (例如 UUI 彈窗)
+                console.log('[UUI] 檢查事件類型:', eventData.eventType);
+                if (eventData.eventType === 'RINGING') {
+                    // 如果是響鈴事件，延選1秒後獲取 UUI 資料
+                    setTimeout(() => {
+                        fetchAndDisplayUuiData(currentExtension);
+                    }, 1000);
+                } else if (eventData.eventType === 'DROPPED') {
+                    // 如果是掛斷事件，隱藏 UUI 彈窗並更新 Agent 狀態
+                    hideUuiPopup();
+                    updateAgentStatusDisplay();
+                }
 
-                    // *** UUI-MODIFIED ***: 檢查事件類型，決定是否要獲取 UUI
-                    console.log('[UUI] 檢查事件類型:', eventData.eventType);
-                    if (eventData.eventType === 'RINGING') {
-                        setTimeout(() => {
-                            fetchAndDisplayUuiData(currentExtension);
-                        }, 1000);
-                    } else if (eventData.eventType === 'DROPPED') {
-                        hideUuiPopup();
-                        updateAgentStatusDisplay();
-                    }
+                // *** UUI-MODIFIED ***: 檢查事件類型，決定是否要獲取 UUI
+                console.log('[UUI] 檢查事件類型:', eventData.eventType);
+                if (eventData.eventType === 'RINGING') {
+                    setTimeout(() => {
+                        fetchAndDisplayUuiData(currentExtension);
+                    }, 1000);
+                } else if (eventData.eventType === 'DROPPED') {
+                    hideUuiPopup();
+                    updateAgentStatusDisplay();
                 }
             });
             
@@ -2145,11 +2167,10 @@ function stopHeartbeat() {
                 console.log('%c[SSE] 收到 agent_event!', 'color: #fd7e14; font-weight: bold;');
                 console.log('[SSE] 資料:', event.data);
                 
-                if (isLoggedIn) {
-                    // 觸發 Agent 狀態顯示的更新
-                    console.log('[SSE] Agent 事件觸發狀態更新...');
-                    updateAgentStatusDisplay();
-                }
+                // 強制接收Agent事件，不檢查登入狀態
+                // 觸發 Agent 狀態顯示的更新
+                console.log('[SSE] Agent 事件觸發狀態更新...');
+                updateAgentStatusDisplay();
             });
 
             // *** SSE-MODIFIED ***: 新增對 Monitor 事件的監聽
@@ -2209,6 +2230,7 @@ function stopHeartbeat() {
             
             // 監聽心跳事件（用於保持連接活躍）
             eventSource.addEventListener('heartbeat', (event) => {
+                lastHeartbeatTime = Date.now();
                 console.log('[SSE] 收到心跳:', new Date().toLocaleTimeString());
             });
 
@@ -2219,6 +2241,7 @@ function stopHeartbeat() {
                 console.log('[SSE] 連接 URL:', eventSource.url);
                 updateConnectionStatus('connected');
                 reconnectAttempts = 0; // 重置重連次數
+                lastHeartbeatTime = Date.now(); // 記錄連接時間
                 
                 // 立即測試連接
                 setTimeout(() => {
@@ -2236,28 +2259,45 @@ function stopHeartbeat() {
                         console.warn('[SSE] ⚠️ 連接狀態異常 - readyState:', eventSource ? eventSource.readyState : 'null');
                     }
                 }, 30000);
+                
+                // 連接健康監控 (每90秒檢查是否收到心跳)
+                connectionHealthInterval = setInterval(() => {
+                    const timeSinceLastHeartbeat = Date.now() - lastHeartbeatTime;
+                    if (timeSinceLastHeartbeat > 120000) { // 超過2分鐘沒收到心跳
+                        console.warn('[SSE] ⚠️ 超過2分鐘未收到心跳，可能連接已斷開');
+                        if (eventSource) {
+                            eventSource.close();
+                            connectToSseEvents(); // 強制重連
+                        }
+                    }
+                }, 90000);
             };
 
             // 監聽錯誤
             eventSource.onerror = (err) => {
                 console.error('[SSE] ❌ EventSource 發生錯誤:', err);
-                updateConnectionStatus('disconnected');
+                console.log('[SSE] 錯誤時 readyState:', eventSource.readyState);
                 
-                if (heartbeatInterval) {
-                    clearInterval(heartbeatInterval);
-                }
-                
-                eventSource.close();
-                
-                // 指數退避重連策略
-                if (reconnectAttempts < maxReconnectAttempts) {
-                    reconnectAttempts++;
-                    const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000); // 最大30秒
-                    console.log(`[SSE] 🔄 ${delay/1000}秒後嘗試重連 (${reconnectAttempts}/${maxReconnectAttempts})`);
-                    setTimeout(connectToSseEvents, delay);
-                } else {
-                    console.error('[SSE] ❌ 達到最大重連次數，停止嘗試');
+                // 只有在真正斷線時才重連，避免正常的臨時錯誤觸發重連
+                if (eventSource.readyState === EventSource.CLOSED) {
                     updateConnectionStatus('disconnected');
+                    
+                    if (heartbeatInterval) {
+                        clearInterval(heartbeatInterval);
+                    }
+                    
+                    // 指數退避重連策略
+                    if (reconnectAttempts < maxReconnectAttempts) {
+                        reconnectAttempts++;
+                        const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 5000); // 最大5秒
+                        console.log(`[SSE] 🔄 ${delay/1000}秒後嘗試重連 (${reconnectAttempts}/${maxReconnectAttempts})`);
+                        setTimeout(connectToSseEvents, delay);
+                    } else {
+                        console.error('[SSE] ❌ 達到最大重連次數，停止嘗試');
+                        updateConnectionStatus('disconnected');
+                    }
+                } else {
+                    console.log('[SSE] ⚠️ 臨時錯誤，連接仍然活躍，不重連');
                 }
             };
         }
