@@ -917,13 +917,36 @@ public class PhoneCallService {
                         String fullEventName = event.getClass().getName();
                         String eventString = event.toString();
                         
-                        // *** 超詳細事件調試 - 捕獲所有可能的Hold事件 ***
-                        System.out.println("=====================================");
-                        System.out.println("[事件收到] 分機: " + extension);
-                        System.out.println("[事件收到] 簡單類名: " + eventClassName);
-                        System.out.println("[事件收到] 完整類名: " + fullEventName);
-                        System.out.println("[事件收到] toString(): " + eventString);
-                        System.out.println("=====================================");
+                        // *** 加強診斷：專注於 A打B vs B打A 的事件差異 ***
+                        System.out.println(">>>>> [終極診斷] 分機 " + extension + " 收到一個事件 <<<<<");
+                        System.out.println("  - 事件的簡單類名: " + eventClassName);
+                        System.out.println("  - 事件的完整類名: " + fullEventName);
+                        System.out.println("  - 事件的 toString(): " + eventString);
+                        
+                        // *** 增強Terminal相關資訊診斷 ***
+                        try {
+                            Call call = event.getCall();
+                            Connection[] connections = call.getConnections();
+                            System.out.println("  - 通話中的連線數量: " + (connections != null ? connections.length : 0));
+                            
+                            if (event instanceof TermConnEv) {
+                                TermConnEv termEvent = (TermConnEv) event;
+                                TerminalConnection termConn = termEvent.getTerminalConnection();
+                                Terminal terminal = termConn.getTerminal();
+                                System.out.println("  - 事件來自Terminal: " + terminal.getName());
+                                System.out.println("  - TerminalConnection狀態: " + termConn.getState());
+                                
+                                if (termConn instanceof CallControlTerminalConnection) {
+                                    CallControlTerminalConnection ctrlTermConn = (CallControlTerminalConnection) termConn;
+                                    System.out.println("  - CallControl狀態: " + ctrlTermConn.getCallControlState());
+                                }
+                            }
+                        } catch (Exception diagError) {
+                            System.out.println("  - 詳細診斷失敗: " + diagError.getMessage());
+                        }
+                        
+                        System.out.println(">>>>> [終極診斷] 事件內容結束 >>>>>");
+                        System.out.println("");
                         
                         // *** 呼叫全域CSTA檢測器 ***
                         globalCSTAEventCheck(event, "CallObserver-" + extension);
@@ -940,23 +963,64 @@ public class PhoneCallService {
                         // 現在可以處理事件了 - 支援標準和 Avaya 特定事件
                         System.out.println("[EVENT_DEBUG] 檢查事件: " + eventClassName);
                         
-                        // *** HOLD_DEBUG ***: 特別檢查Hold相關事件
+                        // *** 增強Hold事件檢測 - 涵蓋撥出和來電情況 ***
                         String lowerEventName = eventClassName.toLowerCase();
                         String fullClassName = event.getClass().getName().toLowerCase();
+                        String eventToString = eventString.toLowerCase();
                         
-                        if (lowerEventName.contains("held") || lowerEventName.contains("talking") ||
-                            fullClassName.contains("held") || fullClassName.contains("talking") ||
-                            lowerEventName.contains("callctl") || fullClassName.contains("callctl")) {
+                        // 檢查各種可能的Hold事件格式
+                        boolean isHoldRelated = lowerEventName.contains("held") || 
+                                              lowerEventName.contains("talking") ||
+                                              fullClassName.contains("held") || 
+                                              fullClassName.contains("talking") ||
+                                              lowerEventName.contains("callctl") || 
+                                              fullClassName.contains("callctl") ||
+                                              eventToString.contains("held") ||
+                                              eventToString.contains("talking") ||
+                                              eventToString.contains("cstaheld") ||
+                                              eventToString.contains("cstaretrieved") ||
+                                              lowerEventName.contains("bridge") ||
+                                              lowerEventName.contains("state");
+                        
+                        if (isHoldRelated) {
                             System.out.println("[HOLD_DEBUG] ✅ 發現Hold/Unhold相關事件: " + eventClassName);
                             System.out.println("[HOLD_DEBUG] 完整類名: " + event.getClass().getName());
+                            System.out.println("[HOLD_DEBUG] toString內容: " + eventString);
                             
-                            // 直接檢查並處理Hold事件
-                            if (lowerEventName.contains("held") || fullClassName.contains("held")) {
-                                System.out.println("[HOLD_DIRECT] 直接處理Hold事件: " + eventClassName);
-                                sendUpdateEvent(extension, "HELD", "Hold事件直接處理");
-                            } else if (lowerEventName.contains("talking") || fullClassName.contains("talking")) {
-                                System.out.println("[HOLD_DIRECT] 直接處理Unhold事件: " + eventClassName);
-                                sendUpdateEvent(extension, "ACTIVE", "Unhold事件直接處理");
+                            // 檢查Terminal狀態來判斷Hold/Unhold
+                            try {
+                                if (event instanceof TermConnEv) {
+                                    TermConnEv termEvent = (TermConnEv) event;
+                                    TerminalConnection termConn = termEvent.getTerminalConnection();
+                                    
+                                    if (termConn instanceof CallControlTerminalConnection) {
+                                        CallControlTerminalConnection ctrlTermConn = (CallControlTerminalConnection) termConn;
+                                        int callControlState = ctrlTermConn.getCallControlState();
+                                        
+                                        System.out.println("[HOLD_STATE_CHECK] CallControl狀態碼: " + callControlState);
+                                        System.out.println("[HOLD_STATE_CHECK] HELD常數值: " + CallControlTerminalConnection.HELD);
+                                        System.out.println("[HOLD_STATE_CHECK] TALKING常數值: " + CallControlTerminalConnection.TALKING);
+                                        
+                                        if (callControlState == CallControlTerminalConnection.HELD) {
+                                            System.out.println("[HOLD_STATE] ✅ 確認為Hold事件 (狀態檢測)");
+                                            sendUpdateEvent(extension, "HELD", "Hold狀態檢測");
+                                        } else if (callControlState == CallControlTerminalConnection.TALKING) {
+                                            System.out.println("[HOLD_STATE] ✅ 確認為Unhold事件 (狀態檢測)");
+                                            sendUpdateEvent(extension, "ACTIVE", "Unhold狀態檢測");
+                                        }
+                                    }
+                                }
+                            } catch (Exception stateError) {
+                                System.out.println("[HOLD_STATE_CHECK] 狀態檢測失敗: " + stateError.getMessage());
+                            }
+                            
+                            // 保留原有的字串檢測作為備用
+                            if (lowerEventName.contains("held") || fullClassName.contains("held") || eventToString.contains("held")) {
+                                System.out.println("[HOLD_STRING] 字串檢測到Hold事件: " + eventClassName);
+                                sendUpdateEvent(extension, "HELD", "Hold字串檢測");
+                            } else if (lowerEventName.contains("talking") || fullClassName.contains("talking") || eventToString.contains("talking")) {
+                                System.out.println("[HOLD_STRING] 字串檢測到Unhold事件: " + eventClassName);
+                                sendUpdateEvent(extension, "ACTIVE", "Unhold字串檢測");
                             }
                         }
                         

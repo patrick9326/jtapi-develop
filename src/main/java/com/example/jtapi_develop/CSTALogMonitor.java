@@ -3,14 +3,20 @@ package com.example.jtapi_develop;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.util.Map;
+import java.util.HashMap;
 
 @Component
 public class CSTALogMonitor {
     
     private static CSTALogMonitor instance;
     private RestTemplate restTemplate = new RestTemplate();
+    
+    @Autowired
+    private SseService sseService;
     
     static {
         // 攔截System.out來檢測CSTA事件日誌
@@ -23,11 +29,11 @@ public class CSTALogMonitor {
                 // 檢測CSTA事件並自動調用API
                 if (line != null && instance != null) {
                     if (line.contains("CSTAEvent[CSTAHeldEvent]")) {
-                        originalOut.println("🎯🎯🎯 [自動API調用] 檢測到CSTAHeldEvent，自動調用API!");
-                        instance.autoCallHoldAPI();
+                        originalOut.println("🔥🔥🔥 [直接SSE推送] 檢測到CSTAHeldEvent，推送給所有活躍分機!");
+                        instance.directPushHoldEventToAll();
                     } else if (line.contains("CSTAEvent[CSTARetrievedEvent]")) {
-                        originalOut.println("🎯🎯🎯 [自動API調用] 檢測到CSTARetrievedEvent，自動調用API!");
-                        instance.autoCallUnholdAPI();
+                        originalOut.println("🔥🔥🔥 [直接SSE推送] 檢測到CSTARetrievedEvent，推送給所有活躍分機!");
+                        instance.directPushUnholdEventToAll();
                     }
                 }
             }
@@ -40,23 +46,69 @@ public class CSTALogMonitor {
         System.out.println("🎯 [CSTALogMonitor] 日誌監聽器已啟動，準備自動檢測CSTA事件");
     }
     
-    private void autoCallHoldAPI() {
+    private String extractExtensionFromLog() {
+        // 簡單方法：假設是1420（您測試的分機）
+        // 更完整的實現需要解析CSTA事件內容
+        return "1420";
+    }
+    
+    // 推送 Hold 事件到所有活躍分機
+    private void directPushHoldEventToAll() {
         try {
-            String url = "http://localhost:8080/api/unified-phone/auto-csta-hold";
-            String response = restTemplate.getForObject(url, String.class);
-            System.out.println("🎯🎯🎯 [自動API調用] Hold API調用成功: " + response);
+            if (sseService != null) {
+                // 獲取所有活躍的 SSE 連接
+                String[] activeExtensions = sseService.getActiveExtensions();
+                
+                for (String extension : activeExtensions) {
+                    Map<String, String> eventData = new HashMap<>();
+                    eventData.put("extension", extension);
+                    eventData.put("eventType", "HELD");
+                    eventData.put("message", "CSTA直接Hold檢測");
+                    eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+                    
+                    sseService.sendEvent(extension, "phone_event", eventData);
+                    System.out.println("🔥🔥🔥 [直接SSE推送] HELD事件已推送到分機 " + extension);
+                }
+                
+                if (activeExtensions.length == 0) {
+                    System.out.println("🔥🔥🔥 [直接SSE推送] 沒有活躍的SSE連接");
+                }
+            } else {
+                System.err.println("🔥🔥🔥 [直接SSE推送] SseService 為 null");
+            }
         } catch (Exception e) {
-            System.err.println("[自動API調用錯誤] Hold API調用失敗: " + e.getMessage());
+            System.err.println("🔥🔥🔥 [直接SSE推送] Hold事件推送失敗: " + e.getMessage());
+            e.printStackTrace();
         }
     }
     
-    private void autoCallUnholdAPI() {
+    // 推送 Unhold 事件到所有活躍分機
+    private void directPushUnholdEventToAll() {
         try {
-            String url = "http://localhost:8080/api/unified-phone/auto-csta-unhold";
-            String response = restTemplate.getForObject(url, String.class);
-            System.out.println("🎯🎯🎯 [自動API調用] Unhold API調用成功: " + response);
+            if (sseService != null) {
+                // 獲取所有活躍的 SSE 連接
+                String[] activeExtensions = sseService.getActiveExtensions();
+                
+                for (String extension : activeExtensions) {
+                    Map<String, String> eventData = new HashMap<>();
+                    eventData.put("extension", extension);
+                    eventData.put("eventType", "ACTIVE");
+                    eventData.put("message", "CSTA直接Unhold檢測");
+                    eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+                    
+                    sseService.sendEvent(extension, "phone_event", eventData);
+                    System.out.println("🔥🔥🔥 [直接SSE推送] ACTIVE事件已推送到分機 " + extension);
+                }
+                
+                if (activeExtensions.length == 0) {
+                    System.out.println("🔥🔥🔥 [直接SSE推送] 沒有活躍的SSE連接");
+                }
+            } else {
+                System.err.println("🔥🔥🔥 [直接SSE推送] SseService 為 null");
+            }
         } catch (Exception e) {
-            System.err.println("[自動API調用錯誤] Unhold API調用失敗: " + e.getMessage());
+            System.err.println("🔥🔥🔥 [直接SSE推送] Unhold事件推送失敗: " + e.getMessage());
+            e.printStackTrace();
         }
     }
     

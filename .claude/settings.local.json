@@ -53,7 +53,8 @@
       "Bash(cmd /c:*)",
       "WebFetch(domain:)",
       "Bash(tasklist)",
-      "Bash(tasklist:*)"
+      "Bash(tasklist:*)",
+      "Bash(mvnw.cmd compile:*)"
     ],
     "deny": []
   }

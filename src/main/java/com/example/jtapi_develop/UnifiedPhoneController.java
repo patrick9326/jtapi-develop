@@ -634,12 +634,92 @@ public class UnifiedPhoneController {
     
     /**
      * 自動觸發來電CSTA Hold事件檢測（用於來電情況）
-     * GET /api/unified-phone/auto-csta-hold
+     * GET /api/unified-phone/auto-csta-hold?ext=1420
      */
     @GetMapping("/auto-csta-hold")
-    public String autoCSTAHold() {
-        cstaLogMonitor.triggerHoldDetection();
-        return "✅ 已自動觸發來電CSTA Hold檢測，SSE已推送";
+    public String autoCSTAHold(@RequestParam(required = false) String ext) {
+        if (ext != null) {
+            // 直接推送到指定分機
+            System.out.println("🎯🎯🎯 [CSTA_AUTO_HOLD] 直接推送HELD到分機: " + ext);
+            try {
+                java.util.Map<String, String> eventData = new java.util.HashMap<>();
+                eventData.put("extension", ext);
+                eventData.put("eventType", "HELD");
+                eventData.put("message", "CSTA自動Hold檢測");
+                eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+                
+                sseService.sendEvent(ext, "phone_event", eventData);
+                return "✅ 已推送HELD事件到分機 " + ext;
+            } catch (Exception e) {
+                return "❌ 推送失敗: " + e.getMessage();
+            }
+        } else {
+            cstaLogMonitor.triggerHoldDetection();
+            return "✅ 已自動觸發來電CSTA Hold檢測，SSE已推送";
+        }
+    }
+    
+    /**
+     * 完整除錯：檢查整個系統狀態
+     * GET /api/unified-phone/debug-full-system
+     */
+    @GetMapping("/debug-full-system")
+    public String debugFullSystem() {
+        StringBuilder debug = new StringBuilder();
+        
+        debug.append("=== 🔍 完整系統除錯報告 ===\n\n");
+        
+        // 1. SSE 服務狀態
+        debug.append("1️⃣ SSE 服務狀態:\n");
+        try {
+            String[] activeExtensions = sseService.getActiveExtensions();
+            debug.append("   - 活躍連接數量: ").append(activeExtensions.length).append("\n");
+            debug.append("   - 活躍分機: ").append(String.join(", ", activeExtensions)).append("\n");
+            
+            if (activeExtensions.length > 0) {
+                debug.append("   - ✅ SSE 服務正常\n");
+            } else {
+                debug.append("   - ❌ 沒有活躍的 SSE 連接！\n");
+            }
+        } catch (Exception e) {
+            debug.append("   - ❌ SSE 服務錯誤: ").append(e.getMessage()).append("\n");
+        }
+        debug.append("\n");
+        
+        // 2. CSTALogMonitor 狀態
+        debug.append("2️⃣ CSTALogMonitor 狀態:\n");
+        try {
+            // 嘗試觸發測試
+            cstaLogMonitor.triggerHoldDetection();
+            debug.append("   - ✅ CSTALogMonitor 可以調用\n");
+        } catch (Exception e) {
+            debug.append("   - ❌ CSTALogMonitor 錯誤: ").append(e.getMessage()).append("\n");
+        }
+        debug.append("\n");
+        
+        // 3. 手動測試 SSE 推送
+        debug.append("3️⃣ 手動測試 SSE 推送:\n");
+        try {
+            String[] activeExtensions = sseService.getActiveExtensions();
+            for (String ext : activeExtensions) {
+                java.util.Map<String, String> testData = new java.util.HashMap<>();
+                testData.put("extension", ext);
+                testData.put("eventType", "DEBUG_TEST");
+                testData.put("message", "除錯測試訊息");
+                testData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+                
+                sseService.sendEvent(ext, "phone_event", testData);
+                debug.append("   - ✅ 已推送測試事件到分機 ").append(ext).append("\n");
+            }
+        } catch (Exception e) {
+            debug.append("   - ❌ 手動推送失敗: ").append(e.getMessage()).append("\n");
+        }
+        debug.append("\n");
+        
+        debug.append("=== 除錯完成 ===\n");
+        debug.append("請檢查網頁是否收到 DEBUG_TEST 事件！");
+        
+        return debug.toString();
     }
     
     /**
