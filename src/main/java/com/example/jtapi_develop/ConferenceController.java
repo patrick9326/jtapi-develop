@@ -14,9 +14,9 @@ public class ConferenceController {
     
     /**
      * 發起三方通話 - 步驟1：邀請第三方加入
-     * GET /api/conference/start?host=1420&invited=1425
+     * POST /api/conference/start?host=1420&invited=1425
      */
-    @GetMapping("/start")
+    @PostMapping("/start")
     public String startConference(@RequestParam String host,
                                  @RequestParam String invited) {
         return conferenceService.startConference(host, invited);
@@ -24,63 +24,63 @@ public class ConferenceController {
     
     /**
      * 建立三方會議 - 步驟2：所有人加入會議
-     * GET /api/conference/establish?host=1420
+     * POST /api/conference/establish?host=1420
      */
-    @GetMapping("/establish")
+    @PostMapping("/establish")
     public String establishConference(@RequestParam String host) {
         return conferenceService.establishConference(host);
     }
     
     /**
      * 結束會議 - 所有人都斷線
-     * GET /api/conference/end?host=1420
+     * POST /api/conference/end?host=1420
      */
-    @GetMapping("/end")
+    @PostMapping("/end")
     public String endConference(@RequestParam String host) {
         return conferenceService.endConference(host);
     }
     
     /**
      * 主持人退出會議 - 讓其他人繼續通話
-     * GET /api/conference/leave?host=1420
+     * POST /api/conference/leave?host=1420
      */
-    @GetMapping("/leave")
+    @PostMapping("/leave")
     public String leaveConference(@RequestParam String host) {
         return conferenceService.leaveConference(host);
     }
     
     /**
      * 取消會議邀請 - 在建立會議前取消
-     * GET /api/conference/cancel?host=1420
+     * POST /api/conference/cancel?host=1420
      */
-    @GetMapping("/cancel")
+    @PostMapping("/cancel")
     public String cancelConferenceInvitation(@RequestParam String host) {
         return conferenceService.cancelConferenceInvitation(host);
     }
     
     /**
      * 查看所有會議狀態
-     * GET /api/conference/status
+     * POST /api/conference/status
      */
-    @GetMapping("/status")
+    @PostMapping("/status")
     public String getConferenceStatus() {
         return conferenceService.getConferenceStatus();
     }
     
     /**
      * 查看特定分機的會議狀態
-     * GET /api/conference/status-by-extension?extension=1420
+     * POST /api/conference/status-by-extension?extension=1420
      */
-    @GetMapping("/status-by-extension")
+    @PostMapping("/status-by-extension")
     public String getConferenceStatusByExtension(@RequestParam String extension) {
         return conferenceService.getConferenceStatusByExtension(extension);
     }
     
     /**
      * 清理過期會議
-     * GET /api/conference/cleanup
+     * POST /api/conference/cleanup
      */
-    @GetMapping("/cleanup")
+    @PostMapping("/cleanup")
     public String cleanupExpiredConferences() {
         conferenceService.cleanupExpiredConferences();
         return "過期會議清理完成";
@@ -88,9 +88,9 @@ public class ConferenceController {
     
     /**
      * 清理無效會話
-     * GET /api/conference/cleanup-invalid
+     * POST /api/conference/cleanup-invalid
      */
-    @GetMapping("/cleanup-invalid")
+    @PostMapping("/cleanup-invalid")
     public String cleanupInvalidSessions() {
         conferenceService.cleanupInvalidSessions();
         return "無效會話清理完成";
@@ -98,27 +98,27 @@ public class ConferenceController {
     
     /**
      * 檢查會議準備狀態
-     * GET /api/conference/validate-readiness?host=1420
+     * POST /api/conference/validate-readiness?host=1420
      */
-    @GetMapping("/validate-readiness")
+    @PostMapping("/validate-readiness")
     public String validateConferenceReadiness(@RequestParam String host) {
         return conferenceService.validateConferenceReadiness(host);
     }
     
     /**
      * 強制修正會議狀態並建立
-     * GET /api/conference/force-establish?host=1420
+     * POST /api/conference/force-establish?host=1420
      */
-    @GetMapping("/force-establish")
+    @PostMapping("/force-establish")
     public String forceEstablishConference(@RequestParam String host) {
         return conferenceService.establishConference(host);
     }
     
     /**
      * 詳細的通話狀態檢查
-     * GET /api/conference/check-calls?host=1420
+     * POST /api/conference/check-calls?host=1420
      */
-    @GetMapping("/check-calls")
+    @PostMapping("/check-calls")
     public String checkCallStates(@RequestParam String host) {
         try {
             String sessionId = conferenceService.extensionToSessionMap.get(host);

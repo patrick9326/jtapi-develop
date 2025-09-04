@@ -12,18 +12,18 @@ public class MultiLineController {
     
     /**
      * 接聽來電
-     * GET /api/multiline/answer?extension=1420
+     * POST /api/multiline/answer?extension=1420
      */
-    @GetMapping("/answer")
+    @PostMapping("/answer")
     public String answerCall(@RequestParam String extension) {
         return multiLineService.answerIncomingCall(extension);
     }
     
     /**
      * 撥打新電話（在有其他通話的情況下）
-     * GET /api/multiline/make-call?extension=1420&target=1424
+     * POST /api/multiline/make-call?extension=1420&target=1424
      */
-    @GetMapping("/make-call")
+    @PostMapping("/make-call")
     public String makeNewCall(@RequestParam String extension,
                               @RequestParam String target) {
         return multiLineService.makeNewCall(extension, target);
@@ -31,9 +31,9 @@ public class MultiLineController {
     
     /**
      * Hold 指定的通話
-     * GET /api/multiline/hold?extension=1420&lineId=1
+     * POST /api/multiline/hold?extension=1420&lineId=1
      */
-    @GetMapping("/hold")
+    @PostMapping("/hold")
     public String holdCall(@RequestParam String extension,
                           @RequestParam(required = false) String lineId) {
         return multiLineService.holdCall(extension, lineId);
@@ -41,9 +41,9 @@ public class MultiLineController {
     
     /**
      * 恢復被 Hold 的通話
-     * GET /api/multiline/unhold?extension=1420&lineId=1
+     * POST /api/multiline/unhold?extension=1420&lineId=1
      */
-    @GetMapping("/unhold")
+    @PostMapping("/unhold")
     public String unholdCall(@RequestParam String extension,
                             @RequestParam String lineId) {
         return multiLineService.unholdCall(extension, lineId);
@@ -51,9 +51,9 @@ public class MultiLineController {
     
     /**
      * 切換到指定的通話線路（會自動 hold 當前活躍的線路）
-     * GET /api/multiline/switch?extension=1420&lineId=2
+     * POST /api/multiline/switch?extension=1420&lineId=2
      */
-    @GetMapping("/switch")
+    @PostMapping("/switch")
     public String switchToLine(@RequestParam String extension,
                               @RequestParam String lineId) {
         return multiLineService.switchToLine(extension, lineId);
@@ -61,9 +61,9 @@ public class MultiLineController {
     
     /**
      * 掛斷指定的通話
-     * GET /api/multiline/hangup?extension=1420&lineId=1
+     * POST /api/multiline/hangup?extension=1420&lineId=1
      */
-    @GetMapping("/hangup")
+    @PostMapping("/hangup")
     public String hangupCall(@RequestParam String extension,
                             @RequestParam(required = false) String lineId) {
         return multiLineService.hangupCall(extension, lineId);
@@ -71,36 +71,36 @@ public class MultiLineController {
     
     /**
      * 掛斷所有通話
-     * GET /api/multiline/hangup-all?extension=1420
+     * POST /api/multiline/hangup-all?extension=1420
      */
-    @GetMapping("/hangup-all")
+    @PostMapping("/hangup-all")
     public String hangupAllCalls(@RequestParam String extension) {
         return multiLineService.hangupAllCalls(extension);
     }
     
     /**
      * 查看分機的所有線路狀態
-     * GET /api/multiline/status?extension=1420
+     * POST /api/multiline/status?extension=1420
      */
-    @GetMapping("/status")
+    @PostMapping("/status")
     public String getLineStatus(@RequestParam String extension) {
         return multiLineService.getExtensionLineStatus(extension);
     }
     
     /**
      * 查看所有分機的多線狀態
-     * GET /api/multiline/status-all
+     * POST /api/multiline/status-all
      */
-    @GetMapping("/status-all")
+    @PostMapping("/status-all")
     public String getAllStatus() {
         return multiLineService.getAllMultiLineStatus();
     }
     
     /**
      * 自動接聽模式切換
-     * GET /api/multiline/auto-answer?extension=1420&enabled=true
+     * POST /api/multiline/auto-answer?extension=1420&enabled=true
      */
-    @GetMapping("/auto-answer")
+    @PostMapping("/auto-answer")
     public String setAutoAnswer(@RequestParam String extension,
                                @RequestParam boolean enabled) {
         return multiLineService.setAutoAnswerMode(extension, enabled);
@@ -108,9 +108,9 @@ public class MultiLineController {
     
     /**
      * 快速操作：Hold 當前通話並撥打新電話
-     * GET /api/multiline/hold-and-call?extension=1420&target=1424
+     * POST /api/multiline/hold-and-call?extension=1420&target=1424
      */
-    @GetMapping("/hold-and-call")
+    @PostMapping("/hold-and-call")
     public String holdCurrentAndMakeNewCall(@RequestParam String extension,
                                            @RequestParam String target) {
         return multiLineService.holdCurrentAndMakeNewCall(extension, target);
@@ -118,18 +118,18 @@ public class MultiLineController {
     
     /**
      * 快速操作：在兩條線路間切換
-     * GET /api/multiline/toggle?extension=1420
+     * POST /api/multiline/toggle?extension=1420
      */
-    @GetMapping("/toggle")
+    @PostMapping("/toggle")
     public String toggleBetweenLines(@RequestParam String extension) {
         return multiLineService.toggleBetweenTwoLines(extension);
     }
     
     /**
      * 線路詳細信息
-     * GET /api/multiline/line-details?extension=1420&lineId=1
+     * POST /api/multiline/line-details?extension=1420&lineId=1
      */
-    @GetMapping("/line-details")
+    @PostMapping("/line-details")
     public String getLineDetails(@RequestParam String extension,
                                 @RequestParam String lineId) {
         return multiLineService.getLineDetails(extension, lineId);
@@ -137,18 +137,18 @@ public class MultiLineController {
     
     /**
      * 清理斷開的線路
-     * GET /api/multiline/cleanup?extension=1420
+     * POST /api/multiline/cleanup?extension=1420
      */
-    @GetMapping("/cleanup")
+    @PostMapping("/cleanup")
     public String cleanupDisconnectedLines(@RequestParam String extension) {
         return multiLineService.cleanupDisconnectedLines(extension);
     }
     
     /**
      * 測試多線能力
-     * GET /api/multiline/test?extension=1420
+     * POST /api/multiline/test?extension=1420
      */
-    @GetMapping("/test")
+    @PostMapping("/test")
     public String testMultiLineCapability(@RequestParam String extension) {
         return multiLineService.testMultiLineCapability(extension);
     }

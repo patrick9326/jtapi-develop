@@ -667,13 +667,54 @@
     <div class="modal" id="dialModal">
         <div class="modal-content">
             <h2 id="dialTitle">撥號</h2>
-            <input type="text" class="modal-input" id="dialNumber" placeholder="請輸入要撥打的電話號碼" autofocus>
+            <input type="text" class="modal-input" id="dialNumber" placeholder="請輸入要撥打的電話號碼" autofocus onkeypress="if(event.key==='Enter')makeCall()">
             <div style="margin: 15px 0; font-size: 14px; color: #666;">
                 <span id="dialDescription">撥打電話</span>
             </div>
             <div>
                 <button class="modal-btn primary" onclick="makeCall()">撥號</button>
                 <button class="modal-btn secondary" onclick="closeDialModal()">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="multilineDialModal">
+        <div class="modal-content">
+            <h2 id="multilineDialTitle">撥號</h2>
+            <input type="text" class="modal-input" id="multilineDialNumber" placeholder="請輸入要撥打的電話號碼" autofocus onkeypress="if(event.key==='Enter')makeMultilineCall()">
+            <div style="margin: 15px 0; font-size: 14px; color: #666;">
+                <span id="multilineDialDescription">撥打電話</span>
+            </div>
+            <div>
+                <button class="modal-btn primary" onclick="makeMultilineCall()">撥號</button>
+                <button class="modal-btn secondary" onclick="closeMultilineDialModal()">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="transferInputModal">
+        <div class="modal-content">
+            <h2 id="transferInputTitle">轉接</h2>
+            <input type="text" class="modal-input" id="transferInputNumber" placeholder="請輸入要轉接的分機號碼" autofocus onkeypress="if(event.key==='Enter')executeTransfer()">
+            <div style="margin: 15px 0; font-size: 14px; color: #666;">
+                <span id="transferInputDescription">轉接電話</span>
+            </div>
+            <div>
+                <button class="modal-btn primary" onclick="executeTransfer()">轉接</button>
+                <button class="modal-btn secondary" onclick="closeTransferInputModal()">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="confirmModal">
+        <div class="modal-content" tabindex="0" onkeypress="if(event.key==='Enter')confirmAction()">
+            <h2 id="confirmTitle">確認操作</h2>
+            <div style="margin: 15px 0; font-size: 14px; color: #666;">
+                <span id="confirmDescription">請確認操作</span>
+            </div>
+            <div>
+                <button class="modal-btn primary" onclick="confirmAction()">確定</button>
+                <button class="modal-btn secondary" onclick="cancelAction()">取消</button>
             </div>
         </div>
     </div>
@@ -765,7 +806,7 @@ async function login() {
         currentExtension = extension;
         currentAgentNumber = agentId;
 
-        const ctiResponse = await fetch(`/api/unified-phone/login?extension=ctiuser&password=Avaya123!`);
+        const ctiResponse = await fetch(`/api/unified-phone/login?extension=ctiuser&password=Avaya123!`, { method: 'GET' });
         const ctiResult = await ctiResponse.text();
 
         if (!(ctiResult.includes('成功') || ctiResult.includes('登入'))) {
@@ -918,7 +959,7 @@ function stopHeartbeat() {
 
         async function answer() {
             try {
-                const response = await fetch(`/api/unified-phone/answer?ext=${currentExtension}`);
+                const response = await fetch(`/api/unified-phone/answer?ext=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 // alert(result);
             } catch (error) {
@@ -929,8 +970,7 @@ function stopHeartbeat() {
         async function hangup() {
             try {
                 // 先獲取當前線路狀態，找到活躍線路
-                const statusResponse = await fetch(`/api/unified-phone/server-lines?ext=${currentExtension}`);
-                const statusResult = await statusResponse.text();
+                const statusResult = await getServerLines();
                 
                 // 解析活躍線路ID
                 let activeLineId = null;
@@ -956,11 +996,15 @@ function stopHeartbeat() {
                 if (activeLineId) {
                     // 有活躍線路，掛斷指定線路
                     console.log('掛斷活躍線路:', activeLineId);
-                    response = await fetch(`/api/unified-phone/hangup-line?ext=${currentExtension}&lineId=${encodeURIComponent(activeLineId)}`);
+                    response = await fetch('/api/unified-phone/hangup-line', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ext: currentExtension, lineId: activeLineId })
+                    });
                 } else {
                     // 沒有明確的活躍線路，使用通用掛斷
                     console.log('使用通用掛斷');
-                    response = await fetch(`/api/unified-phone/hangup?ext=${currentExtension}`);
+                    response = await fetch(`/api/unified-phone/hangup?ext=${currentExtension}`, { method: 'POST' });
                 }
                 
                 result = await response.text();
@@ -971,90 +1015,164 @@ function stopHeartbeat() {
         }
 
         function toggleTransfer() {
+            // 關閉其他下拉選單
+            document.getElementById('agentDropdown').style.display = 'none';
+            document.getElementById('multilinePanel').style.display = 'none';
+            
             const dropdown = document.getElementById('transferDropdown');
             dropdown.style.display = dropdown.style.display === 'block' ? 'none' : 'block';
         }
 
-        // 全域變量追蹤二段轉接狀態
-        let attendedTransferInProgress = false;
+        // 轉接相關變數
+        let currentTransferType = null;
+        let currentConfirmType = null;
 
-        async function transfer(type) {
+        function openConfirmModal(type, title, description) {
+            console.log('openConfirmModal called:', type, title, description);
+            currentConfirmType = type;
+            document.getElementById('confirmTitle').textContent = title;
+            document.getElementById('confirmDescription').textContent = description;
+            document.getElementById('confirmModal').style.display = 'block';
+            console.log('confirmModal display set to block');
+            setTimeout(() => {
+                document.querySelector('#confirmModal .modal-content').focus();
+            }, 100);
+        }
+
+        function closeConfirmModal() {
+            document.getElementById('confirmModal').style.display = 'none';
+            currentConfirmType = null;
+        }
+
+        function confirmAction() {
+            switch(currentConfirmType) {
+                case 'attended':
+                    completeAttendedTransfer();
+                    break;
+                case 'conference':
+                    establishConference();
+                    break;
+            }
+            closeConfirmModal();
+        }
+
+        function cancelAction() {
+            switch(currentConfirmType) {
+                case 'attended':
+                    cancelAttendedTransfer();
+                    break;
+                case 'conference':
+                    cancelConference();
+                    break;
+            }
+            closeConfirmModal();
+        }
+
+        function openTransferInputModal(type, title, description) {
+            currentTransferType = type;
+            document.getElementById('transferInputTitle').textContent = title;
+            document.getElementById('transferInputDescription').textContent = description;
+            document.getElementById('transferInputNumber').value = '';
+            document.getElementById('transferInputModal').style.display = 'block';
+            // 關閉下拉選單
+            document.getElementById('transferDropdown').style.display = 'none';
+            setTimeout(() => {
+                document.getElementById('transferInputNumber').focus();
+            }, 100);
+        }
+
+        function closeTransferInputModal() {
+            document.getElementById('transferInputModal').style.display = 'none';
+            currentTransferType = null;
+        }
+
+        async function executeTransfer() {
+            const target = document.getElementById('transferInputNumber').value;
+            if (!target) {
+                alert('請輸入分機號碼');
+                return;
+            }
+
             let transferType = '';
             let apiEndpoint = '';
             
             try {
-                switch(type) {
+                switch(currentTransferType) {
                     case 'blind': 
                         transferType = '一段轉接 (盲轉)';
-                        const blindTarget = prompt('請輸入要轉接的分機號碼:');
-                        if (!blindTarget) return;
-                        apiEndpoint = `/api/transfer/blind?extension=${currentExtension}&target=${blindTarget}`;
+                        apiEndpoint = `/api/transfer/blind?extension=${currentExtension}&target=${target}`;
                         break;
                         
                     case 'attended': 
-                        if (!attendedTransferInProgress) {
-                            // 開始二段轉接
-                            transferType = '開始二段轉接';
-                            const attendedTarget = prompt('請輸入要轉接的分機號碼:');
-                            if (!attendedTarget) return;
-                            apiEndpoint = `/api/transfer/attended/start?extension=${currentExtension}&target=${attendedTarget}`;
-                            attendedTransferInProgress = true;
-                            
-                            // 延遲2秒後顯示完成/取消選項
-                            setTimeout(() => {
-                                showAttendedTransferOptions();
-                            }, 2000);
-                        } else {
-                            alert('二段轉接已在進行中，請先完成或取消');
-                            return;
-                        }
+                        transferType = '開始二段轉接';
+                        apiEndpoint = `/api/transfer/attended/start?extension=${currentExtension}&target=${target}`;
                         break;
                         
                     case 'conference': 
                         transferType = '三方會議';
-                        const conferenceTarget = prompt('請輸入第三方號碼:');
-                        if (!conferenceTarget) return;
-                        apiEndpoint = `/api/conference/start?host=${currentExtension}&invited=${conferenceTarget}`;
-                        
-                        // 延遲2秒後顯示建立/取消選項
-                        setTimeout(() => {
-                            showConferenceOptions();
-                        }, 2000);
+                        apiEndpoint = `/api/conference/start?host=${currentExtension}&invited=${target}`;
                         break;
                 }
                 
                 const response = await fetch(apiEndpoint);
                 const result = await response.text();
+                
+                // 先記住轉接類型，再關閉彈窗
+                const savedTransferType = currentTransferType;
+                console.log('轉接類型:', savedTransferType);
+                
+                // 顯示結果訊息
                 alert(result);
+                closeTransferInputModal();
+                
+                // 只有沒有活躍通話時不跳確認彈窗
+                if (result.includes('沒有活躍的通話')) {
+                    return;
+                }
+                
+                // 其他情況都跳確認彈窗
+                if (savedTransferType === 'attended') {
+                    setTimeout(() => {
+                        showAttendedTransferOptions();
+                    }, 2000);
+                } else if (savedTransferType === 'conference') {
+                    setTimeout(() => {
+                        showConferenceOptions();
+                    }, 2000);
+                }
                 
             } catch (error) {
                 alert(transferType + '失敗: ' + error.message);
-                if (type === 'attended') {
-                    attendedTransferInProgress = false;
-                }
+                closeTransferInputModal();
             }
-            
-            document.getElementById('transferDropdown').style.display = 'none';
+        }
+
+        async function transfer(type) {
+            // 立即開啟輸入彈窗
+            switch(type) {
+                case 'blind':
+                    openTransferInputModal('blind', '一段轉接 (盲轉)', '輸入要盲轉的分機號碼');
+                    return;
+                case 'attended':
+                    openTransferInputModal('attended', '二段轉接 (諮詢)', '輸入要轉接的分機號碼');
+                    return;
+                case 'conference':
+                    openTransferInputModal('conference', '三方會議', '輸入第三方參與者號碼');
+                    return;
+            }
         }
 
         // 顯示二段轉接的完成/取消選項
         function showAttendedTransferOptions() {
-            const confirmAction = confirm('目標分機是否已接聽？\n\n確定 = 完成轉接\n取消 = 取消轉接');
-            
-            if (confirmAction) {
-                completeAttendedTransfer();
-            } else {
-                cancelAttendedTransfer();
-            }
+            openConfirmModal('attended', '二段轉接確認', '目標分機是否已接聽？確定=完成轉接，取消=取消轉接');
         }
 
         // 完成二段轉接
         async function completeAttendedTransfer() {
             try {
-                const response = await fetch(`/api/transfer/attended/complete-by-extension?extension=${currentExtension}`);
+                const response = await fetch(`/api/transfer/attended/complete-by-extension?extension=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 // alert('完成轉接: ' + result);
-                attendedTransferInProgress = false;
             } catch (error) {
                 alert('完成轉接失敗: ' + error.message);
             }
@@ -1063,10 +1181,9 @@ function stopHeartbeat() {
         // 取消二段轉接
         async function cancelAttendedTransfer() {
             try {
-                const response = await fetch(`/api/transfer/attended/cancel-by-extension?extension=${currentExtension}`);
+                const response = await fetch(`/api/transfer/attended/cancel-by-extension?extension=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 // alert('取消轉接: ' + result);
-                attendedTransferInProgress = false;
             } catch (error) {
                 alert('取消轉接失敗: ' + error.message);
             }
@@ -1074,19 +1191,13 @@ function stopHeartbeat() {
 
         // 顯示三方會議的建立/取消選項
         function showConferenceOptions() {
-            const confirmAction = confirm('第三方是否已接聽？\n\n確定 = 建立三方會議\n取消 = 取消會議');
-            
-            if (confirmAction) {
-                establishConference();
-            } else {
-                cancelConference();
-            }
+            openConfirmModal('conference', '三方會議確認', '第三方是否已接聽？確定=建立會議，取消=取消會議');
         }
 
         // 建立三方會議
         async function establishConference() {
             try {
-                const response = await fetch(`/api/conference/establish?host=${currentExtension}`);
+                const response = await fetch(`/api/conference/establish?host=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 // alert('建立會議: ' + result);
             } catch (error) {
@@ -1097,7 +1208,7 @@ function stopHeartbeat() {
         // 取消三方會議
         async function cancelConference() {
             try {
-                const response = await fetch(`/api/conference/cancel?host=${currentExtension}`);
+                const response = await fetch(`/api/conference/cancel?host=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 // alert('取消會議: ' + result);
             } catch (error) {
@@ -1120,13 +1231,8 @@ function stopHeartbeat() {
             const number = document.getElementById('dialNumber').value;
             if (number) {
                 try {
-                    // 先確保 CTI 登入
-                    const loginResponse = await fetch('/api/unified-phone/login?extension=ctiuser&password=Avaya123!');
-                    const loginResult = await loginResponse.text();
-                    console.log('CTI 登入:', loginResult);
-                    
-                    // 撥號
-                    const response = await fetch(`/api/unified-phone/dial?ext=${currentExtension}&number=${number}`);
+                    // 撥號 (移除重複的CTI登入)
+                    const response = await fetch(`/api/unified-phone/dial?ext=${currentExtension}&number=${number}`, { method: 'POST' });
                     const result = await response.text();
                     // alert(result);
                     document.getElementById('dialNumber').value = '';
@@ -1140,6 +1246,10 @@ function stopHeartbeat() {
         }
 
         function toggleAgentDropdown() {
+            // 關閉其他下拉選單
+            document.getElementById('transferDropdown').style.display = 'none';
+            document.getElementById('multilinePanel').style.display = 'none';
+            
             const dropdown = document.getElementById('agentDropdown');
             dropdown.style.display = dropdown.style.display === 'block' ? 'none' : 'block';
         }
@@ -1219,7 +1329,7 @@ function stopHeartbeat() {
         // 獲取用戶可監聽的分機列表
         async function getUserMonitorPermissions() {
             try {
-                const response = await fetch(`/api/monitor/permissions?supervisorId=${currentAgentNumber}`);
+                const response = await fetch(`/api/monitor/permissions?supervisorId=${currentAgentNumber}`, { method: 'POST' });
                 const permissions = await response.json();
                 return permissions;
             } catch (error) {
@@ -1240,20 +1350,20 @@ function stopHeartbeat() {
             
             for (const ext of targetExtensions) {
                 try {
-                    console.log(`🔍 檢查分機 ${ext} 狀態...`);
+                    console.log(`🔍 檢查分機 ${ext} 狀態...`, { method: 'POST' });
                     
                     // 每次都重新檢查分機狀態（加時間戳避免緩存）
                     const timestamp = new Date().getTime();
                     
                     // 先嘗試強制清理一次，確保狀態是最新的
                     try {
-                        await fetch(`/api/unified-phone/cleanup?ext=${ext}&_t=${timestamp}`);
-                        console.log(`🧹 分機 ${ext} 清理完成`);
+                        await fetch(`/api/unified-phone/cleanup?ext=${ext}&_t=${timestamp}`, { method: 'POST' });
+                        console.log(`🧹 分機 ${ext} 清理完成`, { method: 'POST' });
                     } catch (cleanupError) {
                         console.warn(`⚠️ 分機 ${ext} 清理失敗:`, cleanupError);
                     }
                     
-                    const extStatusResponse = await fetch(`/api/unified-phone/display?ext=${ext}&_t=${timestamp}`);
+                    const extStatusResponse = await fetch(`/api/unified-phone/display?ext=${ext}&_t=${timestamp}`, { method: 'POST' });
                     const extStatusResult = await extStatusResponse.text();
                     
                     console.log(`📋 分機 ${ext} 狀態回應:`, extStatusResult.substring(0, 100) + '...');
@@ -1276,7 +1386,7 @@ function stopHeartbeat() {
                             extensionStatusCache[ext] = { status: '空閒', lastBusyTime: 0 };
                         }
                         extensionStatusCache[ext].lastBusyTime = currentTime;
-                        console.log(`🔴 分機 ${ext} 正在通話中`);
+                        console.log(`🔴 分機 ${ext} 正在通話中`, { method: 'POST' });
                     } else if (extStatusResult.includes('響鈴') || 
                               extStatusResult.includes('ALERTING') ||
                               extStatusResult.includes('RINGING')) {
@@ -1288,7 +1398,7 @@ function stopHeartbeat() {
                             extensionStatusCache[ext] = { status: '空閒', lastBusyTime: 0 };
                         }
                         extensionStatusCache[ext].lastBusyTime = currentTime;
-                        console.log(`🟡 分機 ${ext} 響鈴中`);
+                        console.log(`🟡 分機 ${ext} 響鈴中`, { method: 'POST' });
                     } else {
                         // 初始化緩存（如果不存在）
                         if (!extensionStatusCache[ext]) {
@@ -1302,9 +1412,9 @@ function stopHeartbeat() {
                             status = extensionStatusCache[ext].status;
                             statusClass = status === '通話中' ? 'busy' : 'ringing';
                             canMonitor = true;
-                            console.log(`⏰ 分機 ${ext} 保持狀態 ${status} (${Math.round((3000 - timeSinceLastBusy) / 1000)}秒)`);
+                            console.log(`⏰ 分機 ${ext} 保持狀態 ${status} (${Math.round((3000 - timeSinceLastBusy) / 1000)}秒)`, { method: 'POST' });
                         } else {
-                            console.log(`🟢 分機 ${ext} 空閒`);
+                            console.log(`🟢 分機 ${ext} 空閒`, { method: 'POST' });
                         }
                     }
                     
@@ -1365,7 +1475,7 @@ function stopHeartbeat() {
                     console.warn('CTI 登入檢查失敗:', loginError);
                 }
                 
-                const response = await fetch(`/api/monitor/start?supervisorExtension=${currentExtension}&targetExtension=${extension}`);
+                const response = await fetch(`/api/monitor/start?supervisorExtension=${currentExtension}&targetExtension=${extension}`, { method: 'POST' });
                 const result = await response.text();
                 
                 if (result.includes('成功') || result.includes('開始監聽')) {
@@ -1381,7 +1491,7 @@ function stopHeartbeat() {
 
         async function stopMonitor() {
             try {
-                const response = await fetch(`/api/monitor/stop?supervisorExtension=${currentExtension}`);
+                const response = await fetch(`/api/monitor/stop?supervisorExtension=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 
                 // SSE會自動更新狀態，這裡不需要手動更新
@@ -1413,7 +1523,7 @@ function stopHeartbeat() {
                 
                 // 強制重新獲取最新狀態（不顯示載入訊息以避免閃爍）
                 const timestamp = new Date().getTime();
-                const statusResponse = await fetch(`/api/unified-phone/status-all?_t=${timestamp}`);
+                const statusResponse = await fetch(`/api/unified-phone/status-all?_t=${timestamp}`, { method: 'POST' });
                 const statusResult = await statusResponse.text();
                 
                 console.log('✅ 定時刷新完成，更新列表...');
@@ -1440,7 +1550,7 @@ function stopHeartbeat() {
                     console.warn('CTI 登入檢查失敗:', loginError);
                 }
                 
-                const response = await fetch(`/api/monitor/barge-in?supervisorExtension=${currentExtension}&targetExtension=${extension}`);
+                const response = await fetch(`/api/monitor/barge-in?supervisorExtension=${currentExtension}&targetExtension=${extension}`, { method: 'POST' });
                 const result = await response.text();
                 
                 if (result.includes('成功')) {
@@ -1458,7 +1568,7 @@ function stopHeartbeat() {
         async function intrudeFromMonitor() {
             if (currentMonitorTarget) {
                 try {
-                    const response = await fetch(`/api/monitor/barge-in?supervisorExtension=${currentExtension}&targetExtension=${currentMonitorTarget}`);
+                    const response = await fetch(`/api/monitor/barge-in?supervisorExtension=${currentExtension}&targetExtension=${currentMonitorTarget}`, { method: 'POST' });
                     const result = await response.text();
                     
                     // SSE會自動更新狀態，這裡不需要手動更新
@@ -1471,7 +1581,7 @@ function stopHeartbeat() {
 
         async function hangupMonitor() {
             try {
-                const response = await fetch(`/api/monitor/hangup?supervisorExtension=${currentExtension}`);
+                const response = await fetch(`/api/monitor/hangup?supervisorExtension=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 
                 // SSE會自動更新狀態，這裡不需要手動更新
@@ -1511,10 +1621,8 @@ function stopHeartbeat() {
                 const answerBtn = document.querySelector('.control-btn.answer');
                 if (!answerBtn) return;
                 
-                // 使用和多線相同的API
-                const timestamp = new Date().getTime();
-                const serverResponse = await fetch(`/api/unified-phone/server-lines?ext=${currentExtension}&_t=${timestamp}`);
-                const serverResult = await serverResponse.text();
+                // 使用共享的線路狀態獲取機制
+                const serverResult = await getServerLines();
                 
                 // 使用完全相同的邏輯解析L1線路狀態
                 let l1Status = 'idle';  // 預設空閒
@@ -1558,7 +1666,7 @@ function stopHeartbeat() {
                 // 根據L1狀態設定對應的class
                 answerBtn.classList.add('line-' + l1Status);
                 
-                console.log(`[主線條狀態] L1線路狀態: ${l1Status}`);
+                console.log(`[主線條狀態] L1線路狀態: ${l1Status}`, { method: 'POST' });
                 
             } catch (error) {
                 console.error('主線條狀態檢測失敗:', error);
@@ -1584,16 +1692,50 @@ function stopHeartbeat() {
 
 
 
+        // 線路狀態API去重機制
+        let lastServerLinesCall = 0;
+        let serverLinesCache = null;
+        let serverLinesCacheTime = 0;
+        
+        async function getServerLines() {
+            const now = Date.now();
+            
+            // 如果快取有效（500毫秒內），直接返回快取結果
+            if (serverLinesCache && (now - serverLinesCacheTime) < 500) {
+                console.log('📋 使用快取的Server線路狀態');
+                return serverLinesCache;
+            }
+            
+            // 防止並發調用
+            if ((now - lastServerLinesCall) < 100) {
+                console.log('📋 跳過重複的Server線路狀態請求');
+                return serverLinesCache || '';
+            }
+            
+            lastServerLinesCall = now;
+            const timestamp = now;
+            
+            try {
+                const serverResponse = await fetch(`/api/unified-phone/server-lines?ext=${currentExtension}&_t=${timestamp}`, { method: 'POST' });
+                const serverResult = await serverResponse.text();
+                
+                // 更新快取
+                serverLinesCache = serverResult;
+                serverLinesCacheTime = now;
+                
+                return serverResult;
+            } catch (error) {
+                console.error('❌ 獲取Server線路狀態失敗:', error);
+                return '';
+            }
+        }
+        
         async function refreshLines() {
             try {
                 console.log('🔄 刷新線路狀態...');
                 
-                // 獲取線路狀態 - 使用Server端API獲取準確狀態（不顯示載入訊息以避免閃爍）
-                const timestamp = new Date().getTime();
-                
-                // 從Server端獲取真實狀態
-                const serverResponse = await fetch(`/api/unified-phone/server-lines?ext=${currentExtension}&_t=${timestamp}`);
-                const serverResult = await serverResponse.text();
+                // 使用共享的線路狀態獲取機制
+                const serverResult = await getServerLines();
                 
                 console.log('📋 Server線路狀態:', serverResult);
                 
@@ -1881,27 +2023,57 @@ function stopHeartbeat() {
             }
         }
 
-        // 線路操作函數
-        async function dialOnLine(lineNum) {
-            const number = prompt(`在線路 ${lineNum} 上撥號到:`);
-            if (number) {
+        // 多線撥號相關變數
+        let currentDialLineNum = null;
+
+        function openMultilineDialModal(lineNum) {
+            currentDialLineNum = lineNum;
+            document.getElementById('multilineDialTitle').textContent = `線路 ${lineNum} 撥號`;
+            document.getElementById('multilineDialDescription').textContent = `在線路 ${lineNum} 上撥打電話`;
+            document.getElementById('multilineDialNumber').value = '';
+            document.getElementById('multilineDialModal').style.display = 'block';
+            setTimeout(() => {
+                document.getElementById('multilineDialNumber').focus();
+            }, 100);
+        }
+
+        function closeMultilineDialModal() {
+            document.getElementById('multilineDialModal').style.display = 'none';
+            currentDialLineNum = null;
+        }
+
+        async function makeMultilineCall() {
+            const number = document.getElementById('multilineDialNumber').value;
+            if (number && currentDialLineNum) {
                 try {
-                    const lineId = `${currentExtension}_L${lineNum}`;
-                    const response = await fetch(`/api/unified-phone/dial-on-line?ext=${currentExtension}&number=${number}&lineId=${lineId}`);
+                    const lineId = `${currentExtension}_L${currentDialLineNum}`;
+                    const response = await fetch('/api/unified-phone/dial-on-line', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ext: currentExtension, number: number, lineId: lineId })
+                    });
                     const result = await response.text();
                     // alert(result);
                     refreshLines();
+                    closeMultilineDialModal();
                 } catch (error) {
                     alert('撥號失敗: ' + error.message);
                 }
+            } else {
+                alert('請輸入電話號碼');
             }
+        }
+
+        // 線路操作函數
+        async function dialOnLine(lineNum) {
+            openMultilineDialModal(lineNum);
         }
 
         async function dialOnNewLine() {
             const number = prompt('撥號到:');
             if (number) {
                 try {
-                    const response = await fetch(`/api/unified-phone/dial?ext=${currentExtension}&number=${number}`);
+                    const response = await fetch(`/api/unified-phone/dial?ext=${currentExtension}&number=${number}`, { method: 'POST' });
                     const result = await response.text();
                     // alert(result);
                     refreshLines();
@@ -1915,7 +2087,11 @@ function stopHeartbeat() {
             try {
                 // 構建線路ID，使用指定線路Hold
                 const lineId = `${currentExtension}_L${lineNum}`;
-                const response = await fetch(`/api/unified-phone/hold-line?ext=${currentExtension}&lineId=${encodeURIComponent(lineId)}`);
+                const response = await fetch('/api/unified-phone/hold-line', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ext: currentExtension, lineId: lineId })
+                });
                 const result = await response.text();
                 // alert(result);
                 refreshLines();
@@ -1928,7 +2104,11 @@ function stopHeartbeat() {
             try {
                 // 構建線路ID，使用指定線路Unhold
                 const lineId = `${currentExtension}_L${lineNum}`;
-                const response = await fetch(`/api/unified-phone/unhold-line?ext=${currentExtension}&lineId=${encodeURIComponent(lineId)}`);
+                const response = await fetch('/api/unified-phone/unhold-line', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ext: currentExtension, lineId: lineId })
+                });
                 const result = await response.text();
                 // alert(result);
                 refreshLines();
@@ -1941,7 +2121,11 @@ function stopHeartbeat() {
             try {
                 // 構建線路ID，應該使用currentExtension而不是硬編碼
                 const lineId = `${currentExtension}_L${lineNum}`;
-                const response = await fetch(`/api/unified-phone/hangup-line?ext=${currentExtension}&lineId=${encodeURIComponent(lineId)}`);
+                const response = await fetch('/api/unified-phone/hangup-line', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ext: currentExtension, lineId: lineId })
+                });
                 const result = await response.text();
                 // alert(result);
                 refreshLines();
@@ -1952,7 +2136,7 @@ function stopHeartbeat() {
 
         async function answerLine(lineNum) {
             try {
-                const response = await fetch(`/api/unified-phone/answer?ext=${currentExtension}`);
+                const response = await fetch(`/api/unified-phone/answer?ext=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 // alert(result);
                 refreshLines();
@@ -1970,7 +2154,11 @@ function stopHeartbeat() {
                 }
                 
                 // 使用指定線路ID的hold API
-                const response = await fetch(`/api/unified-phone/hold-line?ext=${currentExtension}&lineId=${encodeURIComponent(lineId)}`);
+                const response = await fetch('/api/unified-phone/hold-line', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ext: currentExtension, lineId: lineId })
+                });
                 const result = await response.text();
                 // alert(result);
                 refreshLines();
@@ -1987,7 +2175,11 @@ function stopHeartbeat() {
                 }
                 
                 // 使用指定線路ID的unhold API
-                const response = await fetch(`/api/unified-phone/unhold-line?ext=${currentExtension}&lineId=${encodeURIComponent(lineId)}`);
+                const response = await fetch('/api/unified-phone/unhold-line', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ext: currentExtension, lineId: lineId })
+                });
                 const result = await response.text();
                 // alert(result);
                 refreshLines();
@@ -2005,7 +2197,7 @@ function stopHeartbeat() {
                 
                     // 檢查是否是會議通話
         if (lineId.includes("_conf_")) {
-            const response = await fetch(`/api/conference/leave?host=${currentExtension}`); 
+            const response = await fetch(`/api/conference/leave?host=${currentExtension}`, { method: 'POST' }); 
             const result = await response.text();
             // alert(result);
             refreshLines();
@@ -2013,7 +2205,11 @@ function stopHeartbeat() {
         }
         
                 // 使用統一話機API掛斷指定線路
-                const response = await fetch(`/api/unified-phone/hangup-line?ext=${currentExtension}&lineId=${encodeURIComponent(lineId)}`);
+                const response = await fetch('/api/unified-phone/hangup-line', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ext: currentExtension, lineId: lineId })
+                });
                 const result = await response.text();
                 
                 // 如果是 Hold 狀態掛斷失敗，提供工作流程指引
@@ -2028,14 +2224,14 @@ function stopHeartbeat() {
                         // 用戶選擇恢復後掛斷
                         try {
                             // 先恢復線路
-                            const unholdResponse = await fetch(`/api/unified-phone/unhold?ext=${currentExtension}`);
+                            const unholdResponse = await fetch(`/api/unified-phone/unhold?ext=${currentExtension}`, { method: 'POST' });
                             const unholdResult = await unholdResponse.text();
                             
                             // 等待一下
                             await new Promise(resolve => setTimeout(resolve, 1000));
                             
                             // 再掛斷活躍線路
-                            const hangupResponse = await fetch(`/api/unified-phone/hangup?ext=${currentExtension}`);
+                            const hangupResponse = await fetch(`/api/unified-phone/hangup?ext=${currentExtension}`, { method: 'POST' });
                             const hangupResult = await hangupResponse.text();
                             
                             // alert('線路已成功掛斷');
@@ -2057,7 +2253,7 @@ function stopHeartbeat() {
         async function answerLineWithId(lineId) {
             try {
                 // 接聽通常不需要特定線路ID，使用通用API
-                const response = await fetch(`/api/unified-phone/answer?ext=${currentExtension}`);
+                const response = await fetch(`/api/unified-phone/answer?ext=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 // alert(result);
                 refreshLines();
@@ -2110,11 +2306,11 @@ function stopHeartbeat() {
                 clearInterval(connectionHealthInterval);
             }
 
-            console.log(`[SSE] 正在連接到 /api/unified-phone/events?ext=${currentExtension} (嘗試 ${reconnectAttempts + 1})`);
+            console.log(`[SSE] 正在連接到 /api/unified-phone/events?ext=${currentExtension} (嘗試 ${reconnectAttempts + 1})`, { method: 'POST' });
             updateConnectionStatus('connecting');
             
             try {
-                eventSource = new EventSource(`/api/unified-phone/events?ext=${currentExtension}`);
+                eventSource = new EventSource(`/api/unified-phone/events?ext=${currentExtension}`, { method: 'POST' });
                 console.log('[SSE] EventSource 物件已建立，等待連接...');
                 console.log('[SSE] EventSource readyState:', eventSource.readyState);
                 console.log('[SSE] EventSource url:', eventSource.url);
@@ -2150,16 +2346,6 @@ function stopHeartbeat() {
                     updateAgentStatusDisplay();
                 }
 
-                // *** UUI-MODIFIED ***: 檢查事件類型，決定是否要獲取 UUI
-                console.log('[UUI] 檢查事件類型:', eventData.eventType);
-                if (eventData.eventType === 'RINGING') {
-                    setTimeout(() => {
-                        fetchAndDisplayUuiData(currentExtension);
-                    }, 1000);
-                } else if (eventData.eventType === 'DROPPED') {
-                    hideUuiPopup();
-                    updateAgentStatusDisplay();
-                }
             });
             
             // *** SSE-MODIFIED ***: 新增對 Agent 事件的監聽
@@ -2198,10 +2384,10 @@ function stopHeartbeat() {
                     if (eventData.supervisor === currentExtension) {
                         document.getElementById('currentMonitor').textContent = '無監聽/闖入狀態';
                         currentMonitorTarget = '';
-                        console.log(`[SSE] 監聽狀態已清除: ${eventData.action}`);
+                        console.log(`[SSE] 監聽狀態已清除: ${eventData.action}`, { method: 'POST' });
                     }
                 } else if (eventData.action === 'target_status_change') {
-                    console.log(`[SSE] 監聽目標 ${eventData.target} 狀態變化: ${eventData.target_action}`);
+                    console.log(`[SSE] 監聽目標 ${eventData.target} 狀態變化: ${eventData.target_action}`, { method: 'POST' });
                     if (document.getElementById('monitorWindow').style.display === 'block') {
                         console.log('[SSE] 監聽目標狀態變化，觸發列表刷新');
                         refreshMonitorList();
@@ -2290,7 +2476,7 @@ function stopHeartbeat() {
                     if (reconnectAttempts < maxReconnectAttempts) {
                         reconnectAttempts++;
                         const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 5000); // 最大5秒
-                        console.log(`[SSE] 🔄 ${delay/1000}秒後嘗試重連 (${reconnectAttempts}/${maxReconnectAttempts})`);
+                        console.log(`[SSE] 🔄 ${delay/1000}秒後嘗試重連 (${reconnectAttempts}/${maxReconnectAttempts})`, { method: 'POST' });
                         setTimeout(connectToSseEvents, delay);
                     } else {
                         console.error('[SSE] ❌ 達到最大重連次數，停止嘗試');
@@ -2307,7 +2493,7 @@ function stopHeartbeat() {
             if (!agentLoggedIn) return;
             
             try {
-                const response = await fetch(`/api/agent/status?extension=${currentExtension}`);
+                const response = await fetch(`/api/agent/status?extension=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 
                 console.log('[AGENT_STATUS] 收到的狀態回應:', result);
@@ -2349,7 +2535,7 @@ function stopHeartbeat() {
         // 測試監聽事件模擬
         async function simulateMonitorEvent(action = 'start', type = 'SILENT', target = '1424') {
             try {
-                const response = await fetch(`/api/unified-phone/simulate-monitor-event?ext=${currentExtension}&action=${action}&type=${type}&target=${target}`);
+                const response = await fetch(`/api/unified-phone/simulate-monitor-event?ext=${currentExtension}&action=${action}&type=${type}&target=${target}`, { method: 'POST' });
                 const result = await response.text();
                 console.log('[SSE] 模擬事件結果:', result);
                 return result;
@@ -2362,7 +2548,7 @@ function stopHeartbeat() {
         // 測試目標分機狀態變化事件
         async function simulateTargetStatusChange(target = '1424', action = 'hangup') {
             try {
-                const response = await fetch(`/api/unified-phone/simulate-monitor-event?ext=${currentExtension}&action=target_status_change&target=${target}&target_action=${action}`);
+                const response = await fetch(`/api/unified-phone/simulate-monitor-event?ext=${currentExtension}&action=target_status_change&target=${target}&target_action=${action}`, { method: 'POST' });
                 const result = await response.text();
                 console.log('[SSE] 模擬目標狀態變化結果:', result);
                 return result;
@@ -2471,10 +2657,23 @@ function stopHeartbeat() {
             document.getElementById('uuiContent').innerHTML = '正在載入...'; // 重置內容
         }
 
+        // UUI去重機制
+        let lastUuiFetchTime = 0;
+        let isUuiFetching = false;
+        
         async function fetchAndDisplayUuiData(extension, retryCount = 0) {
+            // 避免重複調用：如果正在獲取或最近1秒內已獲取，則跳過
+            const now = Date.now();
+            if (isUuiFetching || (now - lastUuiFetchTime) < 1000) {
+                console.log('[UUI] 跳過重複調用 (正在獲取中或距離上次調用不到1秒)');
+                return;
+            }
+            
+            isUuiFetching = true;
+            lastUuiFetchTime = now;
             console.log('[UUI] 正在為分機 ' + extension + ' 獲取來電資訊和 UUI 資料... (嘗試 ' + (retryCount + 1) + ')');
             try {
-                const response = await fetch(`/api/uui/data?extension=${extension}`);
+                const response = await fetch(`/api/uui/data?extension=${extension}`, { method: 'POST' });
                 const data = await response.json();
                 
                 console.log('[UUI] API 回應狀態:', response.status);
@@ -2563,17 +2762,21 @@ function stopHeartbeat() {
                     // 將組合好的 HTML 內容放入彈窗
                     uuiContent.innerHTML = htmlContent;
                     showUuiPopup();
+                    isUuiFetching = false;
                 } else {
                     console.log('[UUI] ⚠️ 未找到來電資訊:', data.message);
                     
                     // 如果是第一次嘗試且沒有資料，等待 2 秒後重試一次
                     if (retryCount === 0) {
                         console.log('[UUI] 🔄 沒有找到資料，2秒後重試一次...');
+                        // 重試前先重設標誌
+                        isUuiFetching = false;
                         setTimeout(() => {
                             fetchAndDisplayUuiData(extension, 1);
                         }, 2000);
                     } else {
                         console.log('[UUI] ❌ 重試後仍然沒有資料');
+                        isUuiFetching = false;
                         
                         // 顯示一個提示訊息
                         document.getElementById('uuiContent').innerHTML = `
@@ -2596,13 +2799,19 @@ function stopHeartbeat() {
                 
                 if (retryCount === 0) {
                     console.log('[UUI] 🔄 網路錯誤，1秒後重試...');
+                    // 重試前先重設標誌
+                    isUuiFetching = false;
                     setTimeout(() => {
                         fetchAndDisplayUuiData(extension, 1);
                     }, 1000);
                 } else {
                     document.getElementById('uuiContent').textContent = '獲取資料失敗。';
                     showUuiPopup();
+                    isUuiFetching = false;
                 }
+            } finally {
+                // 確保標誌被重設
+                if (retryCount > 0) isUuiFetching = false;
             }
         }
         
@@ -2612,7 +2821,7 @@ function stopHeartbeat() {
             
             try {
                 // 首先創建測試資料
-                const createResponse = await fetch(`/api/uui/test?extension=${currentExtension}`);
+                const createResponse = await fetch(`/api/uui/test?extension=${currentExtension}`, { method: 'POST' });
                 const createResult = await createResponse.json();
                 
                 console.log('[UUI] 測試資料創建結果:', createResult);
@@ -2636,7 +2845,7 @@ function stopHeartbeat() {
         async function testMonitorSse() {
             try {
                 console.log('[SSE] 測試監聽SSE功能...');
-                const response = await fetch(`/api/unified-phone/test-monitor-sse?ext=${currentExtension}`);
+                const response = await fetch(`/api/unified-phone/test-monitor-sse?ext=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
                 
                 console.log('[SSE] 測試結果:', result);
@@ -2703,7 +2912,7 @@ function stopHeartbeat() {
             alert(`SSE 連接狀態:\n\n` +
                   `狀態: ${statusText} (${readyState})\n` +
                   `URL: ${eventSource.url}\n` +
-                  `分機: ${currentExtension}`);
+                  `分機: ${currentExtension}`, { method: 'POST' });
         }
     </script>
 

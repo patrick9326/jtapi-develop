@@ -46,9 +46,9 @@ public class AgentController {
     
     /**
      * 查看 Agent 狀態
-     * GET /api/agent/status?extension=1420
+     * POST /api/agent/status?extension=1420
      */
-    @GetMapping("/status")
+    @PostMapping("/status")
     public String getAgentStatus(@RequestParam String extension) {
         return agentService.getAgentStatus(extension);
     }
@@ -169,27 +169,27 @@ public class AgentController {
     
     /**
      * 診斷 Agent 登入環境
-     * GET /api/agent/diagnose?extension=1420
+     * POST /api/agent/diagnose?extension=1420
      */
-    @GetMapping("/diagnose")
+    @PostMapping("/diagnose")
     public String diagnoseAgentEnvironment(@RequestParam String extension) {
         return agentService.diagnoseAgentEnvironment(extension);
     }
     
     /**
      * 查看最近的 Agent 日誌
-     * GET /api/agent/logs
+     * POST /api/agent/logs
      */
-    @GetMapping("/logs")
+    @PostMapping("/logs")
     public String getAgentLogs() {
         return agentService.getRecentLogs();
     }
     
     /**
      * 測試所有可能的 Agent 狀態
-     * GET /api/agent/test-states?extension=1420
+     * POST /api/agent/test-states?extension=1420
      */
-    @GetMapping("/test-states")
+    @PostMapping("/test-states")
     public String testAgentStates(@RequestParam String extension) {
         return agentService.testAllAgentStates(extension);
     }

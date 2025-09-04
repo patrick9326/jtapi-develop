@@ -16,9 +16,9 @@ public class UuiController {
 
     /**
      * 獲取指定分機當前來電的 UUI 資料
-     * GET /api/uui/data?extension=1420
+     * POST /api/uui/data?extension=1420
      */
-    @GetMapping("/data")
+    @PostMapping("/data")
     public Map<String, Object> getUuiData(@RequestParam String extension) {
         UuiService.UuiData uuiData = uuiService.getUuiData(extension);
         Map<String, Object> response = new HashMap<>();
@@ -42,9 +42,9 @@ public class UuiController {
 
     /**
      * 測試 UUI 功能 - 為指定分機創建模擬的 UUI 資料
-     * GET /api/uui/test?extension=1420
+     * POST /api/uui/test?extension=1420
      */
-    @GetMapping("/test")
+    @PostMapping("/test")
     public Map<String, Object> testUuiData(@RequestParam String extension) {
         // 創建測試用的 UUI 資料 (模擬來電的客戶資訊)
         String testData = "id=CUST12345;queue=SALES;lang=ZH-TW;ivr_path=/main/sales/vip;ticket_id=TKT789";
@@ -72,9 +72,9 @@ public class UuiController {
 
     /**
      * 清除指定分機的 UUI 資料
-     * GET /api/uui/clear?extension=1420
+     * POST /api/uui/clear?extension=1420
      */
-    @GetMapping("/clear")
+    @PostMapping("/clear")
     public Map<String, Object> clearUuiData(@RequestParam String extension) {
         uuiService.clearUuiData(extension);
         
@@ -87,9 +87,9 @@ public class UuiController {
 
     /**
      * 測試後端 UUI 處理邏輯 - 模擬 RINGING 事件
-     * GET /api/uui/test-backend?extension=1420
+     * POST /api/uui/test-backend?extension=1420
      */
-    @GetMapping("/test-backend")
+    @PostMapping("/test-backend")
     public Map<String, Object> testBackendUuiProcessing(@RequestParam String extension) {
         try {
             // 先創建測試資料

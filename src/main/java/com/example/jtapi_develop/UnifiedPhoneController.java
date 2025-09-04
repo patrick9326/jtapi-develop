@@ -39,7 +39,7 @@ public class UnifiedPhoneController {
     
     /**
      * 測試API - 確認服務是否正常
-     * GET /api/unified-phone/test?ext=1420
+     * POST /api/unified-phone/test?ext=1420
      */
     @GetMapping("/test")
     public String test(@RequestParam String ext) {
@@ -61,9 +61,9 @@ public class UnifiedPhoneController {
     
     /**
      * 測試SSE推送功能
-     * GET /api/unified-phone/test-sse?ext=1420&message=test
+     * POST /api/unified-phone/test-sse?ext=1420&message=test
      */
-    @GetMapping("/test-sse")
+    @PostMapping("/test-sse")
     public String testSse(@RequestParam String ext, @RequestParam(defaultValue = "測試消息") String message) {
         Map<String, String> eventData = new HashMap<>();
         eventData.put("extension", ext);
@@ -77,9 +77,9 @@ public class UnifiedPhoneController {
     
     /**
      * SSE連接狀態查詢
-     * GET /api/unified-phone/sse-status?ext=1420
+     * POST /api/unified-phone/sse-status?ext=1420
      */
-    @GetMapping("/sse-status")
+    @PostMapping("/sse-status")
     public String getSseStatus(@RequestParam String ext) {
         int totalConnections = sseService.getActiveConnectionCount();
         StringBuilder status = new StringBuilder();
@@ -104,9 +104,9 @@ public class UnifiedPhoneController {
     
     /**
      * 強制設置分機監聽器 - 確保JTAPI事件能推送
-     * GET /api/unified-phone/setup-listener?ext=1420
+     * POST /api/unified-phone/setup-listener?ext=1420
      */
-    @GetMapping("/setup-listener")
+    @PostMapping("/setup-listener")
     public String setupListener(@RequestParam String ext) {
         try {
             return phoneCallService.forceSetupListener(ext);
@@ -117,9 +117,9 @@ public class UnifiedPhoneController {
 
     /**
      * 模擬電話事件推送
-     * GET /api/unified-phone/simulate-event?ext=1420&type=RINGING
+     * POST /api/unified-phone/simulate-event?ext=1420&type=RINGING
      */
-    @GetMapping("/simulate-event")
+    @PostMapping("/simulate-event")
     public String simulatePhoneEvent(@RequestParam String ext, 
                                    @RequestParam(defaultValue = "RINGING") String type) {
         Map<String, String> eventData = new HashMap<>();
@@ -153,9 +153,9 @@ public class UnifiedPhoneController {
     
     /**
      * 模擬監聽事件推送
-     * GET /api/unified-phone/simulate-monitor-event?ext=1420&action=start&type=SILENT&target=1424
+     * POST /api/unified-phone/simulate-monitor-event?ext=1420&action=start&type=SILENT&target=1424
      */
-    @GetMapping("/simulate-monitor-event")
+    @PostMapping("/simulate-monitor-event")
     public String simulateMonitorEvent(@RequestParam String ext,
                                      @RequestParam(defaultValue = "start") String action,
                                      @RequestParam(defaultValue = "SILENT") String type,
@@ -179,20 +179,11 @@ public class UnifiedPhoneController {
     
     /**
      * 接聽鍵 (綠色按鍵)
-     * GET /api/unified-phone/answer?ext=1420
+     * POST /api/unified-phone/answer?ext=1420
      */
-    @GetMapping("/answer")
+    @PostMapping("/answer")
     public String answer(@RequestParam String ext) {
         return phoneService.answerCall(ext);
-    }
-    
-    /**
-     * 撥號 (輸入號碼後按撥號鍵)
-     * GET /api/unified-phone/dial?ext=1420&number=1424
-     */
-    @GetMapping("/dial")
-    public String dial(@RequestParam String ext, @RequestParam String number) {
-        return phoneService.makeCall(ext, number);
     }
     
     /**
@@ -201,22 +192,15 @@ public class UnifiedPhoneController {
      * Body: {"ext": "1420", "number": "1424"}
      */
     @PostMapping("/dial")
-    public String dialPost(@RequestBody Map<String, String> request) {
-        String ext = request.get("ext");
-        String number = request.get("number");
-        
-        if (ext == null || number == null) {
-            return "❌ 參數錯誤：需要提供 ext 和 number";
-        }
-        
+    public String dial(@RequestParam String ext, @RequestParam String number) {
         return phoneService.makeCall(ext, number);
     }
     
     /**
      * 掛斷鍵 (紅色按鍵)
-     * GET /api/unified-phone/hangup?ext=1420
+     * POST /api/unified-phone/hangup?ext=1420
      */
-    @GetMapping("/hangup")
+    @PostMapping("/hangup")
     public String hangup(@RequestParam String ext) {
         return phoneService.hangupCurrentLine(ext);
     }
@@ -229,27 +213,27 @@ public class UnifiedPhoneController {
     
     /**
      * Hold鍵 (保持當前線路)
-     * GET /api/unified-phone/hold?ext=1420
+     * POST /api/unified-phone/hold?ext=1420
      */
-    @GetMapping("/hold")
+    @PostMapping("/hold")
     public String hold(@RequestParam String ext) {
         return phoneService.holdCurrentLine(ext);
     }
     
     /**
      * 線路選擇鍵 (切換到指定線路)
-     * GET /api/unified-phone/line?ext=1420&line=1420_L2
+     * POST /api/unified-phone/line?ext=1420&line=1420_L2
      */
-    @GetMapping("/line")
+    @PostMapping("/line")
     public String selectLine(@RequestParam String ext, @RequestParam String line) {
         return phoneService.switchToLine(ext, line);
     }
     
     /**
      * Flash鍵 (快速切換線路)
-     * GET /api/unified-phone/flash?ext=1420
+     * POST /api/unified-phone/flash?ext=1420
      */
-    @GetMapping("/flash")
+    @PostMapping("/flash")
     public String flash(@RequestParam String ext) {
         return phoneService.flashSwitch(ext);
     }
@@ -260,27 +244,27 @@ public class UnifiedPhoneController {
     
     /**
      * 轉接鍵 - 開始轉接
-     * GET /api/unified-phone/transfer?ext=1420&target=1425
+     * POST /api/unified-phone/transfer?ext=1420&target=1425
      */
-    @GetMapping("/transfer")
+    @PostMapping("/transfer")
     public String transfer(@RequestParam String ext, @RequestParam String target) {
         return phoneService.startTransfer(ext, target);
     }
     
     /**
      * 轉接鍵 - 完成轉接 (第二次按轉接鍵)
-     * GET /api/unified-phone/transfer-complete?ext=1420
+     * POST /api/unified-phone/transfer-complete?ext=1420
      */
-    @GetMapping("/transfer-complete")
+    @PostMapping("/transfer-complete")
     public String completeTransfer(@RequestParam String ext) {
         return phoneService.completeTransfer(ext);
     }
     
     /**
      * 會議鍵 (建立三方通話)
-     * GET /api/unified-phone/conference?ext=1420
+     * POST /api/unified-phone/conference?ext=1420
      */
-    @GetMapping("/conference")
+    @PostMapping("/conference")
     public String conference(@RequestParam String ext) {
         return phoneService.startConference(ext);
     }
@@ -291,45 +275,45 @@ public class UnifiedPhoneController {
     
     /**
      * 話機顯示屏 (查看所有線路狀態)
-     * GET /api/unified-phone/display?ext=1420
+     * POST /api/unified-phone/display?ext=1420
      */
-    @GetMapping("/display")
+    @PostMapping("/display")
     public String display(@RequestParam String ext) {
         return phoneService.getPhoneDisplay(ext);
     }
     
     /**
      * 手動導入現有通話 (當自動檢測失敗時使用)
-     * GET /api/unified-phone/import-calls?ext=1420
+     * POST /api/unified-phone/import-calls?ext=1420
      */
-    @GetMapping("/import-calls")
+    @PostMapping("/import-calls")
     public String importExistingCalls(@RequestParam String ext) {
         return phoneService.importExistingCalls(ext);
     }
     
     /**
      * 調試：查看原始通話連線信息
-     * GET /api/unified-phone/debug-calls?ext=1420
+     * POST /api/unified-phone/debug-calls?ext=1420
      */
-    @GetMapping("/debug-calls")
+    @PostMapping("/debug-calls")
     public String debugCalls(@RequestParam String ext) {
         return phoneService.debugExistingCalls(ext);
     }
     
     /**
      * 查看所有話機通話狀態總覽
-     * GET /api/unified-phone/status-all
+     * POST /api/unified-phone/status-all
      */
-    @GetMapping("/status-all")
+    @PostMapping("/status-all")
     public String getAllPhoneStatus() {
         return phoneService.getAllPhoneStatus();
     }
     
     /**
      * 清理重複和無效的線路
-     * GET /api/unified-phone/cleanup?ext=1420
+     * POST /api/unified-phone/cleanup?ext=1420
      */
-    @GetMapping("/cleanup")
+    @PostMapping("/cleanup")
     public String cleanup(@RequestParam String ext) {
         return phoneService.cleanupAndRefresh(ext);
     }
@@ -340,9 +324,9 @@ public class UnifiedPhoneController {
     
     /**
      * 接聽並Hold前一通電話 (智能接聽)
-     * GET /api/unified-phone/smart-answer?ext=1420
+     * POST /api/unified-phone/smart-answer?ext=1420
      */
-    @GetMapping("/smart-answer")
+    @PostMapping("/smart-answer")
     public String smartAnswer(@RequestParam String ext) {
         // 先Hold當前通話，再接聽新來電
         String holdResult = phoneService.holdCurrentLine(ext);
@@ -356,9 +340,9 @@ public class UnifiedPhoneController {
     
     /**
      * 快速撥號並Hold當前通話
-     * GET /api/unified-phone/hold-and-dial?ext=1420&number=1425
+     * POST /api/unified-phone/hold-and-dial?ext=1420&number=1425
      */
-    @GetMapping("/hold-and-dial")
+    @PostMapping("/hold-and-dial")
     public String holdAndDial(@RequestParam String ext, @RequestParam String number) {
         String holdResult = phoneService.holdCurrentLine(ext);
         String dialResult = phoneService.makeCall(ext, number);
@@ -370,18 +354,18 @@ public class UnifiedPhoneController {
     
     /**
      * 一鍵會議 (自動使用前兩條線路建立會議)
-     * GET /api/unified-phone/quick-conference?ext=1420
+     * POST /api/unified-phone/quick-conference?ext=1420
      */
-    @GetMapping("/quick-conference")
+    @PostMapping("/quick-conference")
     public String quickConference(@RequestParam String ext) {
         return phoneService.startConference(ext);
     }
     
     /**
      * 快速狀態 (簡化版顯示)
-     * GET /api/unified-phone/status?ext=1420
+     * POST /api/unified-phone/status?ext=1420
      */
-    @GetMapping("/status")
+    @PostMapping("/status")
     public String status(@RequestParam String ext) {
         String fullDisplay = phoneService.getPhoneDisplay(ext);
         // 簡化顯示，只顯示重要信息
@@ -399,22 +383,22 @@ public class UnifiedPhoneController {
     // 舊版API兼容（漸進遷移）
     // ========================================
     
+    
     /**
      * 兼容舊版登入API
      * GET /api/unified-phone/login?extension=ctiuser&password=Avaya123!
      */
     @GetMapping("/login")
     public CompletableFuture<String> login(@RequestParam String extension, @RequestParam String password) {
-        // 重定向到原有的登入服務
         return phoneCallService.loginExtension(extension, password);
     }
-    
+
     /**
      * 登入 (POST版本 - 安全版本，帳號密碼不會暴露在URL中)
-     * POST /api/unified-phone/login
+     * POST /api/unified-phone/login-secure
      * Body: {"extension": "ctiuser", "password": "Avaya123!"}
      */
-    @PostMapping("/login")
+    @PostMapping("/login-secure")
     public CompletableFuture<String> loginPost(@RequestBody Map<String, String> request) {
         String extension = request.get("extension");
         String password = request.get("password");
@@ -432,20 +416,11 @@ public class UnifiedPhoneController {
 
     /**
      * 一般 Unhold 功能 (恢復被 Hold 的通話)
-     * GET /api/unified-phone/unhold?ext=1420
+     * POST /api/unified-phone/unhold?ext=1420
      */
-    @GetMapping("/unhold")
+    @PostMapping("/unhold")
     public String unhold(@RequestParam String ext) {
         return phoneService.unholdCall(ext);
-    }
-    
-    /**
-     * 指定線路 Hold
-     * GET /api/unified-phone/hold-line?ext=1420&lineId=1420_L2
-     */
-    @GetMapping("/hold-line")
-    public String holdLine(@RequestParam String ext, @RequestParam String lineId) {
-        return phoneService.holdSpecificLine(ext, lineId);
     }
     
     /**
@@ -454,7 +429,7 @@ public class UnifiedPhoneController {
      * Body: {"ext": "1420", "lineId": "1420_L2"}
      */
     @PostMapping("/hold-line")
-    public String holdLinePost(@RequestBody Map<String, String> request) {
+    public String holdLine(@RequestBody Map<String, String> request) {
         String ext = request.get("ext");
         String lineId = request.get("lineId");
         
@@ -466,21 +441,12 @@ public class UnifiedPhoneController {
     }
     
     /**
-     * 指定線路 Unhold
-     * GET /api/unified-phone/unhold-line?ext=1420&lineId=1420_L2
-     */
-    @GetMapping("/unhold-line")
-    public String unholdLine(@RequestParam String ext, @RequestParam String lineId) {
-        return phoneService.unholdSpecificLine(ext, lineId);
-    }
-    
-    /**
      * 指定線路 Unhold (POST版本 - 安全版本)
      * POST /api/unified-phone/unhold-line
      * Body: {"ext": "1420", "lineId": "1420_L2"}
      */
     @PostMapping("/unhold-line")
-    public String unholdLinePost(@RequestBody Map<String, String> request) {
+    public String unholdLine(@RequestBody Map<String, String> request) {
         String ext = request.get("ext");
         String lineId = request.get("lineId");
         
@@ -493,32 +459,22 @@ public class UnifiedPhoneController {
 
     /**
      * Hold 活躍通話
-     * GET /api/unified-phone/hold-active?ext=1420
+     * POST /api/unified-phone/hold-active?ext=1420
      */
-    @GetMapping("/hold-active")
+    @PostMapping("/hold-active")
     public String holdActive(@RequestParam String ext) {
         return phoneService.holdActiveCall(ext);
     }
 
     /**
      * 智能 Hold/Unhold 切換
-     * GET /api/unified-phone/toggle-hold?ext=1420
+     * POST /api/unified-phone/toggle-hold?ext=1420
      */
-    @GetMapping("/toggle-hold")
+    @PostMapping("/toggle-hold")
     public String toggleHold(@RequestParam String ext) {
         return phoneService.toggleHoldCall(ext);
     }
 
-    /**
-     * 指定線路撥號
-     * GET /api/unified-phone/dial-on-line?ext=1420&number=1424&lineId=1420_L3
-     */
-    @GetMapping("/dial-on-line")
-    public String dialOnSpecificLine(@RequestParam String ext, 
-                                    @RequestParam String number,
-                                    @RequestParam(required = false) String lineId) {
-        return phoneService.makeCallOnSpecificLine(ext, number, lineId);
-    }
     
     /**
      * 指定線路撥號 (POST版本 - 安全版本)
@@ -540,27 +496,27 @@ public class UnifiedPhoneController {
 
     /**
      * 查看可用線路 (本地狀態)
-     * GET /api/unified-phone/available-lines?ext=1420
+     * POST /api/unified-phone/available-lines?ext=1420
      */
-    @GetMapping("/available-lines")
+    @PostMapping("/available-lines")
     public String getAvailableLines(@RequestParam String ext) {
         return phoneService.getAvailableLines(ext);
     }
     
     /**
      * 查看Server端實際可用線路
-     * GET /api/unified-phone/server-lines?ext=1420
+     * POST /api/unified-phone/server-lines?ext=1420
      */
-    @GetMapping("/server-lines")
+    @PostMapping("/server-lines")
     public String getServerAvailableLines(@RequestParam String ext) {
         return phoneService.getServerAvailableLines(ext);
     }
 
     /**
      * 線路選擇撥號（網頁專用）
-     * GET /api/unified-phone/select-line-and-dial?ext=1420&number=1424&preferredLine=L3
+     * POST /api/unified-phone/select-line-and-dial?ext=1420&number=1424&preferredLine=L3
      */
-    @GetMapping("/select-line-and-dial")
+    @PostMapping("/select-line-and-dial")
     public String selectLineAndDial(@RequestParam String ext,
                                    @RequestParam String number,
                                    @RequestParam(required = false) String preferredLine) {
@@ -580,18 +536,18 @@ public class UnifiedPhoneController {
     
     /**
      * 檢查分機Agent狀態
-     * GET /api/unified-phone/check-agent?ext=1420
+     * POST /api/unified-phone/check-agent?ext=1420
      */
-    @GetMapping("/check-agent")
+    @PostMapping("/check-agent")
     public String checkAgent(@RequestParam String ext) {
         return phoneService.checkAgentStatus(ext);
     }
     
     /**
      * 檢查分機是否可接受來電
-     * GET /api/unified-phone/check-availability?ext=1420
+     * POST /api/unified-phone/check-availability?ext=1420
      */
-    @GetMapping("/check-availability")
+    @PostMapping("/check-availability")
     public String checkAvailability(@RequestParam String ext) {
         return phoneCallService.checkExtensionAvailability(ext);
     }
@@ -599,20 +555,11 @@ public class UnifiedPhoneController {
  
     /**
      * 設定Agent狀態
-     * GET /api/unified-phone/set-agent-status?ext=1420&status=BUSY
+     * POST /api/unified-phone/set-agent-status?ext=1420&status=BUSY
      */
-    @GetMapping("/set-agent-status")
+    @PostMapping("/set-agent-status")
     public String setAgentStatus(@RequestParam String ext, @RequestParam String status) {
         return agentService.setAgentStatus(ext, status);
-    }
-    
-    /**
-     * 掛斷指定線路（支援模糊匹配）
-     * GET /api/unified-phone/hangup-line?ext=1420&lineId=1420_L1
-     */
-    @GetMapping("/hangup-line")
-    public String hangupLine(@RequestParam String ext, @RequestParam String lineId) {
-        return phoneService.hangupSpecificLine(ext, lineId);
     }
     
     /**
@@ -621,7 +568,7 @@ public class UnifiedPhoneController {
      * Body: {"ext": "1420", "lineId": "1420_L1"}
      */
     @PostMapping("/hangup-line")
-    public String hangupLinePost(@RequestBody Map<String, String> request) {
+    public String hangupLine(@RequestBody Map<String, String> request) {
         String ext = request.get("ext");
         String lineId = request.get("lineId");
         
@@ -634,9 +581,9 @@ public class UnifiedPhoneController {
     
     /**
      * 自動觸發來電CSTA Hold事件檢測（用於來電情況）
-     * GET /api/unified-phone/auto-csta-hold?ext=1420
+     * POST /api/unified-phone/auto-csta-hold?ext=1420
      */
-    @GetMapping("/auto-csta-hold")
+    @PostMapping("/auto-csta-hold")
     public String autoCSTAHold(@RequestParam(required = false) String ext) {
         if (ext != null) {
             // 直接推送到指定分機
@@ -661,9 +608,9 @@ public class UnifiedPhoneController {
     
     /**
      * 完整除錯：檢查整個系統狀態
-     * GET /api/unified-phone/debug-full-system
+     * POST /api/unified-phone/debug-full-system
      */
-    @GetMapping("/debug-full-system")
+    @PostMapping("/debug-full-system")
     public String debugFullSystem() {
         StringBuilder debug = new StringBuilder();
         
@@ -724,9 +671,9 @@ public class UnifiedPhoneController {
     
     /**
      * 自動觸發來電CSTA Unhold事件檢測（用於來電情況）
-     * GET /api/unified-phone/auto-csta-unhold
+     * POST /api/unified-phone/auto-csta-unhold
      */
-    @GetMapping("/auto-csta-unhold") 
+    @PostMapping("/auto-csta-unhold") 
     public String autoCSTAUnhold() {
         cstaLogMonitor.triggerUnholdDetection();
         return "✅ 已自動觸發來電CSTA Unhold檢測，SSE已推送";
@@ -734,9 +681,9 @@ public class UnifiedPhoneController {
 
     /**
      * 測試監聽面板SSE功能
-     * GET /api/unified-phone/test-monitor-sse?ext=1420
+     * POST /api/unified-phone/test-monitor-sse?ext=1420
      */
-    @GetMapping("/test-monitor-sse")
+    @PostMapping("/test-monitor-sse")
     public String testMonitorSse(@RequestParam String ext) {
         StringBuilder result = new StringBuilder();
         result.append("=== 測試監聽面板SSE功能 ===\n");

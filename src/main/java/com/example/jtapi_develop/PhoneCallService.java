@@ -35,13 +35,13 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class PhoneCallService {
     
     
-    // *** 強化全域CSTA事件檢測器 - 捕獲所有Hold相關事件 ***
+    // *** 全域CSTA事件檢測器 - 僅用於調試日誌 ***
     public void globalCSTAEventCheck(Object event, String source) {
         try {
             String eventString = event.toString().toLowerCase();
             String eventClass = event.getClass().getName().toLowerCase();
             
-            // 檢測所有可能的Hold事件格式
+            // 檢測Hold事件 - 僅記錄日誌，不重複推送SSE
             boolean isHoldEvent = eventString.contains("cstaheld") || 
                                 eventString.contains("held") ||
                                 eventClass.contains("held");
@@ -52,26 +52,12 @@ public class PhoneCallService {
                                   eventClass.contains("talking");
             
             if (isHoldEvent) {
-                System.out.println("🎯🎯🎯 [強化CSTA檢測] 找到Hold事件! 來源: " + source);
-                System.out.println("🎯🎯🎯 [強化CSTA檢測] 事件內容: " + event.toString());
-                
-                // 推送SSE給所有分機 - 不管撥出或來電
-                for (String ext : extensionsWithListeners) {
-                    System.out.println("🎯🎯🎯 [強化CSTA檢測] 推送HELD事件給分機: " + ext);
-                    sendUpdateEvent(ext, "HELD", "強化Hold檢測-" + source);
-                }
+                System.out.println("[CSTA] 檢測到Hold事件: " + source);
             } else if (isUnholdEvent) {
-                System.out.println("🎯🎯🎯 [強化CSTA檢測] 找到Unhold事件! 來源: " + source);
-                System.out.println("🎯🎯🎯 [強化CSTA檢測] 事件內容: " + event.toString());
-                
-                // 推送SSE給所有分機 - 不管撥出或來電
-                for (String ext : extensionsWithListeners) {
-                    System.out.println("🎯🎯🎯 [強化CSTA檢測] 推送ACTIVE事件給分機: " + ext);
-                    sendUpdateEvent(ext, "ACTIVE", "強化Unhold檢測-" + source);
-                }
+                System.out.println("[CSTA] 檢測到Unhold事件: " + source);
             }
         } catch (Exception e) {
-            System.err.println("[強化CSTA檢測錯誤] " + e.getMessage());
+            System.err.println("[CSTA檢測錯誤] " + e.getMessage());
         }
     }
     
@@ -458,20 +444,39 @@ public class PhoneCallService {
         return forceSetupListener(extension);
     }
 
+    // 事件去重：儲存最後發送的事件類型和時間戳
+    private final Map<String, String> lastEventType = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastEventTime = new ConcurrentHashMap<>();
+    
     /**
-     * 新增方法：發送更新事件到前端
+     * 新增方法：發送更新事件到前端 - 優化版本，加入事件去重
      */
     private void sendUpdateEvent(String extension, String eventType, String message) {
         try {
+            // 事件去重：避免短時間內重複發送相同事件
+            String lastType = lastEventType.get(extension);
+            Long lastTime = lastEventTime.get(extension);
+            long currentTime = System.currentTimeMillis();
+            
+            // 如果相同事件在500毫秒內重複發送，則跳過
+            if (eventType.equals(lastType) && lastTime != null && (currentTime - lastTime) < 500) {
+                System.out.println("[SSE_DEDUPE] 跳過重複事件 " + eventType + " (分機 " + extension + ")");
+                return;
+            }
+            
             Map<String, String> eventData = new HashMap<>();
             eventData.put("extension", extension);
             eventData.put("eventType", eventType);
             eventData.put("message", message);
-            eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+            eventData.put("timestamp", String.valueOf(currentTime));
 
             // 使用 SseService 推送事件，事件名稱統一為 "phone_event"
             sseService.sendEvent(extension, "phone_event", eventData);
             System.out.println("[SSE_UPDATE] 已推送 " + eventType + " 事件到分機 " + extension);
+            
+            // 更新去重記錄
+            lastEventType.put(extension, eventType);
+            lastEventTime.put(extension, currentTime);
         } catch (Exception e) {
             System.err.println("[SSE_UPDATE] 推送事件失敗: " + e.getMessage());
         }
@@ -948,81 +953,11 @@ public class PhoneCallService {
                         System.out.println(">>>>> [終極診斷] 事件內容結束 >>>>>");
                         System.out.println("");
                         
+                        // 簡化事件檢測 - 減少重複處理和日誌輸出
+                        System.out.println("[EVENT] 分機 " + extension + " 事件: " + eventClassName);
+                        
                         // *** 呼叫全域CSTA檢測器 ***
                         globalCSTAEventCheck(event, "CallObserver-" + extension);
-                        
-                        // *** 增強事件檢測 - 輸出所有事件資訊供調試 ***
-                        System.out.println("[ALL_EVENT_DEBUG] 分機 " + extension + " 事件詳情:");
-                        System.out.println("  - 簡單類名: " + eventClassName);
-                        System.out.println("  - 完整類名: " + fullEventName);
-                        System.out.println("  - toString(): " + event.toString());
-
-                        // *** 移除所有Terminal匹配限制 - 處理撥出和來電的所有Hold事件 ***
-                        System.out.println("[NO_FILTER] 處理所有事件，不檢查Terminal匹配");
-                        
-                        // 現在可以處理事件了 - 支援標準和 Avaya 特定事件
-                        System.out.println("[EVENT_DEBUG] 檢查事件: " + eventClassName);
-                        
-                        // *** 增強Hold事件檢測 - 涵蓋撥出和來電情況 ***
-                        String lowerEventName = eventClassName.toLowerCase();
-                        String fullClassName = event.getClass().getName().toLowerCase();
-                        String eventToString = eventString.toLowerCase();
-                        
-                        // 檢查各種可能的Hold事件格式
-                        boolean isHoldRelated = lowerEventName.contains("held") || 
-                                              lowerEventName.contains("talking") ||
-                                              fullClassName.contains("held") || 
-                                              fullClassName.contains("talking") ||
-                                              lowerEventName.contains("callctl") || 
-                                              fullClassName.contains("callctl") ||
-                                              eventToString.contains("held") ||
-                                              eventToString.contains("talking") ||
-                                              eventToString.contains("cstaheld") ||
-                                              eventToString.contains("cstaretrieved") ||
-                                              lowerEventName.contains("bridge") ||
-                                              lowerEventName.contains("state");
-                        
-                        if (isHoldRelated) {
-                            System.out.println("[HOLD_DEBUG] ✅ 發現Hold/Unhold相關事件: " + eventClassName);
-                            System.out.println("[HOLD_DEBUG] 完整類名: " + event.getClass().getName());
-                            System.out.println("[HOLD_DEBUG] toString內容: " + eventString);
-                            
-                            // 檢查Terminal狀態來判斷Hold/Unhold
-                            try {
-                                if (event instanceof TermConnEv) {
-                                    TermConnEv termEvent = (TermConnEv) event;
-                                    TerminalConnection termConn = termEvent.getTerminalConnection();
-                                    
-                                    if (termConn instanceof CallControlTerminalConnection) {
-                                        CallControlTerminalConnection ctrlTermConn = (CallControlTerminalConnection) termConn;
-                                        int callControlState = ctrlTermConn.getCallControlState();
-                                        
-                                        System.out.println("[HOLD_STATE_CHECK] CallControl狀態碼: " + callControlState);
-                                        System.out.println("[HOLD_STATE_CHECK] HELD常數值: " + CallControlTerminalConnection.HELD);
-                                        System.out.println("[HOLD_STATE_CHECK] TALKING常數值: " + CallControlTerminalConnection.TALKING);
-                                        
-                                        if (callControlState == CallControlTerminalConnection.HELD) {
-                                            System.out.println("[HOLD_STATE] ✅ 確認為Hold事件 (狀態檢測)");
-                                            sendUpdateEvent(extension, "HELD", "Hold狀態檢測");
-                                        } else if (callControlState == CallControlTerminalConnection.TALKING) {
-                                            System.out.println("[HOLD_STATE] ✅ 確認為Unhold事件 (狀態檢測)");
-                                            sendUpdateEvent(extension, "ACTIVE", "Unhold狀態檢測");
-                                        }
-                                    }
-                                }
-                            } catch (Exception stateError) {
-                                System.out.println("[HOLD_STATE_CHECK] 狀態檢測失敗: " + stateError.getMessage());
-                            }
-                            
-                            // 保留原有的字串檢測作為備用
-                            if (lowerEventName.contains("held") || fullClassName.contains("held") || eventToString.contains("held")) {
-                                System.out.println("[HOLD_STRING] 字串檢測到Hold事件: " + eventClassName);
-                                sendUpdateEvent(extension, "HELD", "Hold字串檢測");
-                            } else if (lowerEventName.contains("talking") || fullClassName.contains("talking") || eventToString.contains("talking")) {
-                                System.out.println("[HOLD_STRING] 字串檢測到Unhold事件: " + eventClassName);
-                                sendUpdateEvent(extension, "ACTIVE", "Unhold字串檢測");
-                            }
-                        }
                         
                         // 響鈴事件 - 支援多種事件類型
                         if (event instanceof TermConnRingingEv || eventClassName.contains("TermConnCreated") || eventClassName.contains("Ringing")) {
@@ -1051,10 +986,10 @@ public class PhoneCallService {
                             uuiService.clearUuiData(extension);
                             
                         } else if (event instanceof CallCtlTermConnHeldEv || eventClassName.contains("Held")) {
-                            System.out.println(">>> [SSE_PUSH] " + extension + ": 電話被保持 (HELD). 事件: " + eventClassName);
+                            System.out.println(">>> [SSE_PUSH] " + extension + ": 電話被保持 (HELD)");
                             sendUpdateEvent(extension, "HELD", "電話被保持");
                         } else if (event instanceof CallCtlTermConnTalkingEv || eventClassName.contains("Talking")) {
-                            System.out.println(">>> [SSE_PUSH] " + extension + ": 電話恢復通話 (TALKING/UNHOLD). 事件: " + eventClassName);
+                            System.out.println(">>> [SSE_PUSH] " + extension + ": 電話恢復通話 (ACTIVE)");
                             sendUpdateEvent(extension, "ACTIVE", "電話恢復通話");
                             
                         } else {
@@ -1064,34 +999,25 @@ public class PhoneCallService {
                             
                         }
                         
-                        // *** 話機直接操作SSE推送 ***: 無論什麼事件都推送狀態更新
-                        // 這確保話機直接操作時前端能立即收到更新
-                        try {
-                            Map<String, String> phoneEventData = new HashMap<>();
-                            phoneEventData.put("action", "phone_state_change");
-                            phoneEventData.put("extension", extension);
-                            phoneEventData.put("eventType", eventClassName);
-                            phoneEventData.put("message", "話機狀態變化");
-                            phoneEventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
-                            
-                            sseService.sendEvent(extension, "phone_event", phoneEventData);
-                            System.out.println("[PHONE_DIRECT_SSE] 已推送話機狀態變化事件到分機 " + extension);
-                            
-                            // *** 直接推送監聽事件 ***
-                            notifyAllMonitors(extension, eventClassName, "分機 " + extension + " 狀態變化: " + eventClassName);
-                            System.out.println("[MONITOR_BROADCAST] 已通知所有監聽者 " + extension + " 的狀態變化");
-                            
-                            // *** 新增：立即觸發UnifiedPhoneService同步狀態 ***
+                        // *** 簡化的狀態同步 - 只在重要事件時觸發 ***
+                        // 只在響鈴、接通、掛斷、Hold/Unhold事件時同步狀態
+                        boolean isImportantEvent = eventClassName.contains("Ringing") || 
+                                                 eventClassName.contains("Active") || 
+                                                 eventClassName.contains("Dropped") || 
+                                                 eventClassName.contains("Held") || 
+                                                 eventClassName.contains("Talking");
+                        
+                        if (isImportantEvent) {
                             try {
+                                // 通知監聽者（如果有的話）
+                                notifyAllMonitors(extension, eventClassName, "分機 " + extension + " 狀態變化");
+                                
+                                // 只在重要狀態變化時觸發UnifiedPhoneService同步
                                 UnifiedPhoneService unifiedPhoneService = applicationContext.getBean(UnifiedPhoneService.class);
-                                // 觸發狀態同步，確保話機操作立即反映到統一話機服務
                                 unifiedPhoneService.syncPhoneStateFromJTAPI(extension);
-                                System.out.println("[PHONE_DIRECT_SSE] 已觸發UnifiedPhoneService狀態同步");
-                            } catch (Exception syncError) {
-                                System.err.println("[PHONE_DIRECT_SSE] 觸發狀態同步失敗: " + syncError.getMessage());
+                            } catch (Exception e) {
+                                System.err.println("[EVENT_SYNC] 狀態同步失敗: " + e.getMessage());
                             }
-                        } catch (Exception sseError) {
-                            System.err.println("[PHONE_DIRECT_SSE] 推送事件失敗: " + sseError.getMessage());
                         }
                     }
                 }

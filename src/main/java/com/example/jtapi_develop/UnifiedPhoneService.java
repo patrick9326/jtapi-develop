@@ -1559,10 +1559,12 @@ public class UnifiedPhoneService {
                             phone.activeLine = null;
                         }
                         
-                        // *** 立即推送SSE事件 ***
-                        String actionType = getActionTypeFromStateChange(oldState, actualState);
-                        String message = "線路 " + existingLine.lineId + " 狀態: " + getLineStateDisplay(oldState) + " → " + getLineStateDisplay(actualState);
-                        sendPhoneStateChangeEvent(extension, actionType, message);
+                        // *** 只在重要狀態變化時推送SSE事件 ***
+                        if (shouldNotifyStateChange(oldState, actualState)) {
+                            String actionType = getActionTypeFromStateChange(oldState, actualState);
+                            String message = "線路 " + existingLine.lineId + " 狀態: " + getLineStateDisplay(oldState) + " → " + getLineStateDisplay(actualState);
+                            sendPhoneStateChangeEvent(extension, actionType, message);
+                        }
                     }
                 } else {
                     // 新的通話，創建新線路 - 使用穩定的線路ID
@@ -1585,10 +1587,12 @@ public class UnifiedPhoneService {
                                          " 狀態: " + lineState + " 對方: " + remoteParty + 
                                          " 方向: " + (isIncoming ? "來電" : "撥出"));
                         
-                        // *** 立即推送SSE事件 ***
-                        String actionType = getActionTypeFromLineState(lineState);
-                        String message = "新線路 " + lineId + ": " + (isIncoming ? "來電" : "撥出") + " - " + remoteParty;
-                        sendPhoneStateChangeEvent(extension, actionType, message);
+                        // *** 只在重要新線路時推送SSE事件 ***
+                        if (lineState == LineState.RINGING || lineState == LineState.TALKING) {
+                            String actionType = getActionTypeFromLineState(lineState);
+                            String message = "新線路 " + lineId + ": " + (isIncoming ? "來電" : "撥出") + " - " + remoteParty;
+                            sendPhoneStateChangeEvent(extension, actionType, message);
+                        }
                     }
                 }
             }
@@ -1606,21 +1610,35 @@ public class UnifiedPhoneService {
                 if (!currentRemoteParties.contains(line.remoteParty)) {
                     linesToRemove.add(line);
                     hasStateChange[0] = true;
-                    // *** 立即推送線路移除事件 ***
-                    sendPhoneStateChangeEvent(extension, "line_removed", "線路 " + line.lineId + " 已移除: " + line.remoteParty);
+                    // *** 簡化線路移除事件 - 只記錄日誌 ***
                     System.out.println("[UNIFIED_PHONE] 移除不存在的線路: " + line.lineId + " (對方: " + line.remoteParty + ")");
                 }
             }
             phone.lines.removeAll(linesToRemove);
             
-            // *** 如果有狀態變化，發送總體更新事件 ***
-            if (hasStateChange[0]) {
-                sendPhoneStateChangeEvent(extension, "phone_refresh", "話機狀態已更新，線路數: " + phone.lines.size());
+            // *** 簡化總體更新事件 - 只在線路數量變化時推送 ***
+            if (hasStateChange[0] && linesToRemove.size() > 0) {
+                sendPhoneStateChangeEvent(extension, "line_cleared", "活躍線路已清除");
             }
             
         } catch (Exception e) {
             System.err.println("[UNIFIED_PHONE] 檢測現有通話失敗: " + e.getMessage());
         }
+    }
+    
+    /**
+     * *** 新增：判斷是否應該通知狀態變化 ***
+     */
+    private boolean shouldNotifyStateChange(LineState oldState, LineState newState) {
+        // 只在重要狀態變化時通知
+        if (oldState == LineState.RINGING && newState == LineState.TALKING) return true;  // 接聽
+        if (oldState == LineState.TALKING && newState == LineState.HELD) return true;     // Hold
+        if (oldState == LineState.HELD && newState == LineState.TALKING) return true;    // Unhold
+        if (newState == LineState.DISCONNECTED) return true;                             // 掛斷
+        if (oldState == LineState.IDLE && newState == LineState.RINGING) return true;    // 來電
+        
+        // 其他狀態變化不通知
+        return false;
     }
     
     /**
@@ -2338,26 +2356,34 @@ public class UnifiedPhoneService {
     }
     
     /**
-     * 發送話機狀態變化事件到前端
+     * 發送話機狀態變化事件到前端 - 優化版本，減少重複推送
      */
     private void sendPhoneStateChangeEvent(String extension, String action, String message) {
         try {
-            Map<String, String> eventData = new HashMap<>();
-            eventData.put("action", action);
-            eventData.put("extension", extension);
-            eventData.put("message", message);
-            eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+            // 只在重要狀態變化時發送SSE事件
+            boolean shouldSendSSE = action.equals("line_cleared") || 
+                                  action.equals("active_line_cleared") || 
+                                  action.equals("line_status_change") ||
+                                  action.equals("call_state_change");
             
-            // 發送 phone_event 事件，讓前端刷新線路狀態
-            sseService.sendEvent(extension, "phone_event", eventData);
+            if (shouldSendSSE) {
+                Map<String, String> eventData = new HashMap<>();
+                eventData.put("action", action);
+                eventData.put("extension", extension);
+                eventData.put("message", message);
+                eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+                
+                // 發送 phone_event 事件，讓前端刷新線路狀態
+                sseService.sendEvent(extension, "phone_event", eventData);
+                
+                System.out.println("[UNIFIED_PHONE_SSE] 發送重要事件到分機 " + extension + ": " + action);
+            }
             
             // *** 監聽列表更新 ***: 如果是監聽目標分機，通知監聽者
             if (isMonitorTarget(extension)) {
                 notifyMonitoringExtensions(extension, action, message);
             }
             
-            System.out.println("[UNIFIED_PHONE_SSE] 發送事件到分機 " + extension + 
-                             ": " + action + " - " + message);
         } catch (Exception e) {
             System.err.println("[UNIFIED_PHONE_SSE] 發送SSE事件失敗: " + e.getMessage());
         }

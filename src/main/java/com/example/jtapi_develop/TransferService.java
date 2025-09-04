@@ -134,10 +134,7 @@ public class TransferService {
         try {
             System.out.println("[ATTENDED_TRANSFER] 開始二段轉接: " + extension + " → " + targetExtension);
             
-            // 檢查是否已有轉接會話
-            if (extensionToSessionMap.containsKey(extension)) {
-                return "錯誤：分機 " + extension + " 已有進行中的轉接會話";
-            }
+            // 移除轉接會話檢查 - 允許多重轉接
             
             // 1. 取得分機連線
             var conn = phoneCallService.getExtensionConnection(extension);

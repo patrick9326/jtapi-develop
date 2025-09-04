@@ -96,9 +96,9 @@ public class PhoneCallController {
     
     /**
      * 查看所有分機狀態
-     * GET /api/phone/status
+     * POST /api/phone/status
      */
-    @GetMapping("/status")
+    @PostMapping("/status")
     public String getStatus() {
         return phoneCallService.getExtensionStatus();
     }
