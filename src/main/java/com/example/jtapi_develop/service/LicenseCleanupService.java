@@ -17,7 +17,7 @@ public class LicenseCleanupService {
     private static final Logger logger = LoggerFactory.getLogger(LicenseCleanupService.class);
     
     // 定義超時時間（秒），例如超過 46 秒沒有心跳就視為過期
-    private static final long SESSION_TIMEOUT_SECONDS = 46;
+    private static final long SESSION_TIMEOUT_SECONDS = 61;
 
     @Autowired
     private ActiveSessionRepository activeSessionRepository;

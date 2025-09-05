@@ -142,10 +142,77 @@
             font-size: 14px;
             font-weight: 600;
             transition: all 0.3s;
+            position: relative;
+            z-index: 1;
         }
 
         .logout-btn-bar:hover {
             background: #c82333;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+
+        /* 下拉選單樣式 */
+        .logout-dropdown {
+            position: relative;
+            display: inline-block;
+            z-index: 1000;
+        }
+
+        .dropdown-content {
+            display: none;
+            position: absolute;
+            right: 0;
+            top: 100%;
+            background-color: white;
+            min-width: 120px;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.2);
+            border-radius: 6px;
+            z-index: 9999;
+            border: 1px solid #ddd;
+        }
+
+        .dropdown-content a {
+            color: #333;
+            padding: 8px 12px;
+            text-decoration: none;
+            display: block;
+            font-size: 14px;
+            transition: background-color 0.3s;
+        }
+
+        .dropdown-content a:hover {
+            background-color: #f1f1f1;
+        }
+
+        .dropdown-content a:first-child {
+            border-radius: 6px 6px 0 0;
+        }
+
+        .dropdown-content a:last-child {
+            border-radius: 0 0 6px 6px;
+        }
+
+        .show {
+            display: block !important;
+        }
+
+        /* 登入Agent按鈕樣式 */
+        .login-agent-btn {
+            padding: 8px 16px;
+            background: #28a745;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            margin-left: 10px;
+            transition: all 0.3s;
+        }
+
+        .login-agent-btn:hover {
+            background: #218838;
             transform: translateY(-2px);
             box-shadow: 0 4px 12px rgba(0,0,0,0.15);
         }
@@ -642,19 +709,18 @@
             </div>
             
             <div class="control-right">
-                <button class="logout-btn-bar" onclick="logout()">登出</button>
+                <div class="logout-dropdown" id="logoutDropdown">
+                    <button class="logout-btn-bar" onclick="toggleLogoutDropdown()">登出 ▼</button>
+                    <div class="dropdown-content" id="dropdownContent">
+                        <a href="#" onclick="logout(); return false;">完全登出</a>
+                        <a href="#" onclick="logoutAgentOnly(); return false;">僅登出Agent</a>
+                    </div>
+                </div>
+                <button class="login-agent-btn" id="loginAgentBtn" onclick="reloginAgent()" style="display: none;">登入Agent</button>
             </div>
         </div>
         
-        <!-- Google Docs 文件嵌入 -->
-        <div class="youtube-container">
-            <iframe src="http://192.168.12.246/passwd.asp" 
-                title="Google Docs" 
-                frameborder="0" 
-                allowfullscreen>
-            </iframe>
-        </div>
-        
+       
         <!-- 多線控制區域 -->
         <div id="multilinePanel" style="display: none; position: fixed; top: 80px; left: 50%; transform: translateX(-50%); width: 90%; max-width: 1000px; background: white; padding: 0; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); z-index: 2000;">
             <div id="linesList" class="lines-container">
@@ -739,6 +805,7 @@
     <script>
         let isLoggedIn = false;
         let agentLoggedIn = false;
+        let agentOnlyLoggedOut = false; // 新增：僅Agent登出狀態
         let currentAgentNumber = '';
         let currentMonitorTarget = '';
         let eventSource = null; 
@@ -806,7 +873,11 @@ async function login() {
         currentExtension = extension;
         currentAgentNumber = agentId;
 
-        const ctiResponse = await fetch(`/api/unified-phone/login?extension=ctiuser&password=Avaya123!`, { method: 'GET' });
+        const ctiResponse = await fetch('/api/unified-phone/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ extension: 'ctiuser', password: 'Avaya123!' })
+        });
         const ctiResult = await ctiResponse.text();
 
         if (!(ctiResult.includes('成功') || ctiResult.includes('登入'))) {
@@ -902,16 +973,145 @@ async function login() {
                 document.getElementById('phoneInterface').style.display = 'none';
                 isLoggedIn = false;
                 agentLoggedIn = false;
+                agentOnlyLoggedOut = false; // 重置Agent專用登出狀態
                 currentAgentNumber = '';
+                
+                // 隱藏登入Agent按鈕
+                document.getElementById('loginAgentBtn').style.display = 'none';
                 
                 // 重置控制條中的狀態顯示
                 document.getElementById('extensionInfo').textContent = '分機: --';
                 document.getElementById('agentStatusBar').textContent = 'Agent: 未登入';
                 document.getElementById('agentStatus').textContent = '未登入';
+                document.getElementById('agentStatus').style.color = '';
 
                 console.log('✅ 系統登出完成，介面已重置');
                 // alert('已登出');
             }
+        }
+
+        // =================================================================
+        // 下拉選單控制函數
+        // =================================================================
+        function toggleLogoutDropdown() {
+            console.log('toggleLogoutDropdown 被觸發');
+            const dropdown = document.getElementById("dropdownContent");
+            if (dropdown) {
+                dropdown.classList.toggle("show");
+                const isVisible = dropdown.classList.contains("show");
+                console.log('下拉選單狀態:', isVisible);
+                
+                // 正確處理顯示/隱藏
+                if (isVisible) {
+                    // 顯示下拉選單
+                    dropdown.style.display = 'block';
+                } else {
+                    // 隱藏下拉選單 - 清除inline樣式讓CSS接管
+                    dropdown.style.display = '';
+                }
+            } else {
+                console.error('找不到 dropdownContent 元素');
+            }
+        }
+
+        // 點擊其他地方時關閉下拉選單
+        document.addEventListener('click', function(event) {
+            const dropdown = document.getElementById('logoutDropdown');
+            const dropdownContent = document.getElementById('dropdownContent');
+            
+            if (!dropdown.contains(event.target)) {
+                dropdownContent.classList.remove('show');
+                dropdownContent.style.display = ''; // 清除inline樣式
+            }
+        });
+
+        // =================================================================
+        // Agent登出相關函數
+        // =================================================================
+        async function logoutAgentOnly() {
+            try {
+                console.log('開始僅登出Agent...');
+                
+                // 關閉下拉選單
+                document.getElementById("dropdownContent").classList.remove("show");
+                
+                // 1. 登出Agent但保持CTI和授權
+                if (agentLoggedIn && currentAgentNumber) {
+                    await fetch('/api/agent/logout', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            extension: currentExtension
+                        })
+                    });
+                    console.log('✅ Agent已登出，授權保持');
+                }
+
+                // 2. 更新狀態
+                agentLoggedIn = false;
+                agentOnlyLoggedOut = true;
+                
+                // 3. 更新UI
+                updateUIForAgentLogout();
+                
+            } catch (error) {
+                console.error('Agent登出過程中發生錯誤:', error);
+            }
+        }
+
+        async function reloginAgent() {
+            try {
+                console.log('開始重新登入Agent...');
+                
+                const agentId = currentAgentNumber; // 使用之前的Agent ID
+                
+                // 重新登入Agent
+                const agentResponse = await fetch('/api/agent/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        extension: currentExtension,
+                        agentId: agentId
+                    })
+                });
+                const agentResult = await agentResponse.text();
+                console.log('Agent登入結果:', agentResult);
+
+                if (!agentResult.includes('成功')) {
+                    throw new Error('Agent登入失敗: ' + agentResult);
+                }
+                
+                // 更新狀態
+                agentLoggedIn = true;
+                agentOnlyLoggedOut = false;
+                
+                // 更新UI
+                updateUIForAgentRelogin();
+                
+                console.log('✅ Agent重新登入成功');
+                
+            } catch (error) {
+                console.error('Agent重新登入失敗:', error);
+                alert('Agent重新登入失敗: ' + error.message);
+            }
+        }
+
+        function updateUIForAgentLogout() {
+            // 顯示登入Agent按鈕
+            document.getElementById('loginAgentBtn').style.display = 'inline-block';
+            
+            // 更新狀態顯示
+            document.getElementById('agentStatus').textContent = 'Agent已登出，授權保持';
+            document.getElementById('agentStatus').style.color = '#ff6b00';
+        }
+
+        function updateUIForAgentRelogin() {
+            // 隱藏登入Agent按鈕
+            document.getElementById('loginAgentBtn').style.display = 'none';
+            
+            // 更新狀態顯示
+            document.getElementById('agentStatus').textContent = '已登入';
+            document.getElementById('agentStatus').style.color = '#28a745';
         }
 
         // =================================================================
@@ -921,23 +1121,62 @@ async function sendHeartbeat() {
     if (!currentLicenseSessionId) {
         console.log('尚未登入，停止發送心跳');
         stopHeartbeat();
-
         return;
     }
 
     try {
         console.log('💓 Sending heartbeat...', currentLicenseSessionId);
-        const response = await fetch('/api/license/heartbeat', {
+        
+        // 1. 發送心跳
+        const heartbeatResponse = await fetch('/api/license/heartbeat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ sessionId: currentLicenseSessionId })
         });
 
-        if (!response.ok) {
-            console.error('心跳發送失敗:', response.statusText);
+        if (!heartbeatResponse.ok) {
+            console.error('心跳發送失敗:', heartbeatResponse.statusText);
         }
+
+        // 2. 檢查授權狀態
+        const licenseCheckResponse = await fetch(`/api/license-management/check-session?sessionId=${currentLicenseSessionId}`);
+        if (licenseCheckResponse.ok) {
+            const licenseStatus = await licenseCheckResponse.json();
+            if (!licenseStatus.valid) {
+                console.warn('⚠️ 授權已失效:', licenseStatus.reason);
+                await handleLicenseExpired(licenseStatus.reason);
+                return;
+            }
+        } else {
+            console.warn('⚠️ 無法檢查授權狀態，可能授權已失效');
+            await handleLicenseExpired('無法檢查授權狀態');
+        }
+
     } catch (error) {
-        console.error('心跳發送時發生網路錯誤:', error);
+        console.error('心跳或授權檢查時發生錯誤:', error);
+        // 網路錯誤時也可能需要登出，視情況而定
+    }
+}
+
+// 處理授權失效的函數
+async function handleLicenseExpired(reason) {
+    console.error('🚫 授權失效，自動登出:', reason);
+    
+    // 停止心跳檢查
+    stopHeartbeat();
+    
+    // 顯示警告信息給用戶
+    const message = `授權已失效: ${reason}\n系統將自動登出，請重新登入。`;
+    alert(message);
+    
+    try {
+        // 執行登出流程
+        await logout();
+        
+    } catch (error) {
+        console.error('自動登出時發生錯誤:', error);
+        // 強制刷新頁面
+        location.reload();
     }
 }
 
@@ -1114,7 +1353,7 @@ function stopHeartbeat() {
                         break;
                 }
                 
-                const response = await fetch(apiEndpoint);
+                const response = await fetch(apiEndpoint, { method: 'POST' });
                 const result = await response.text();
                 
                 // 先記住轉接類型，再關閉彈窗
@@ -1199,7 +1438,7 @@ function stopHeartbeat() {
             try {
                 const response = await fetch(`/api/conference/establish?host=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
-                // alert('建立會議: ' + result);
+                alert('建立會議: ' + result);
             } catch (error) {
                 alert('建立會議失敗: ' + error.message);
             }
@@ -1468,7 +1707,11 @@ function stopHeartbeat() {
             try {
                 // 先確保 CTI 登入
                 try {
-                    const loginResponse = await fetch('/api/unified-phone/login?extension=ctiuser&password=Avaya123!');
+                    const loginResponse = await fetch('/api/unified-phone/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ extension: 'ctiuser', password: 'Avaya123!' })
+                    });
                     const loginResult = await loginResponse.text();
                     console.log('CTI 登入檢查:', loginResult);
                 } catch (loginError) {
@@ -1543,7 +1786,11 @@ function stopHeartbeat() {
             try {
                 // 先確保 CTI 登入
                 try {
-                    const loginResponse = await fetch('/api/unified-phone/login?extension=ctiuser&password=Avaya123!');
+                    const loginResponse = await fetch('/api/unified-phone/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ extension: 'ctiuser', password: 'Avaya123!' })
+                    });
                     const loginResult = await loginResponse.text();
                     console.log('CTI 登入檢查:', loginResult);
                 } catch (loginError) {
@@ -2880,7 +3127,7 @@ function stopHeartbeat() {
         async function testExtensionListener(extension = currentExtension) {
             try {
                 console.log('[LISTENER_TEST] 測試分機監聽器:', extension);
-                const response = await fetch(`/api/phone/force-setup-listener?extension=${extension}`, {
+                const response = await fetch(`/api/unified-phone/setup-listener?ext=${extension}`, {
                     method: 'POST'
                 });
                 const result = await response.text();

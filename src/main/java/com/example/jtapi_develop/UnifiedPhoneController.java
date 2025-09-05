@@ -385,11 +385,19 @@ public class UnifiedPhoneController {
     
     
     /**
-     * 兼容舊版登入API
-     * GET /api/unified-phone/login?extension=ctiuser&password=Avaya123!
+     * 統一話機登入API (POST版本 - 安全版本，帳號密碼不會暴露在URL中)
+     * POST /api/unified-phone/login
+     * Body: {"extension": "ctiuser", "password": "Avaya123!"}
      */
-    @GetMapping("/login")
-    public CompletableFuture<String> login(@RequestParam String extension, @RequestParam String password) {
+    @PostMapping("/login")
+    public CompletableFuture<String> login(@RequestBody Map<String, String> request) {
+        String extension = request.get("extension");
+        String password = request.get("password");
+        
+        if (extension == null || password == null) {
+            return CompletableFuture.completedFuture("❌ 參數錯誤：需要提供 extension 和 password");
+        }
+        
         return phoneCallService.loginExtension(extension, password);
     }
 
