@@ -17,6 +17,9 @@ public class TransferService {
     private PhoneCallService phoneCallService;
     
     @Autowired
+    private UnifiedPhoneService unifiedPhoneService;
+    
+    @Autowired
     private SseService sseService;
     
 
@@ -56,8 +59,14 @@ public class TransferService {
                 return "錯誤：分機 " + extension + " 未登入或連線不可用";
             }
             
-            // 2. 找到分機的活躍通話
-            Call activeCall = findActiveCall(extension, conn);
+            // 2. 使用 PhoneCallService 獲取活躍通話
+            Call activeCall = phoneCallService.getActiveCall(extension);
+            
+            // 如果沒找到，嘗試直接查找連線
+            if (activeCall == null) {
+                activeCall = findActiveCall(extension, conn);
+            }
+            
             if (activeCall == null) {
                 return "錯誤：分機 " + extension + " 沒有活躍的通話可以轉接";
             }
@@ -136,14 +145,20 @@ public class TransferService {
             
             // 移除轉接會話檢查 - 允許多重轉接
             
-            // 1. 取得分機連線
+            // 1. 獲取分機連線
             var conn = phoneCallService.getExtensionConnection(extension);
             if (conn == null) {
                 return "錯誤：分機 " + extension + " 未登入或連線不可用";
             }
             
-            // 2. 找到原始通話
-            Call originalCall = findActiveCall(extension, conn);
+            // 2. 使用 PhoneCallService 獲取活躍通話
+            Call originalCall = phoneCallService.getActiveCall(extension);
+            
+            // 如果沒找到，嘗試直接查找連線
+            if (originalCall == null) {
+                originalCall = findActiveCall(extension, conn);
+            }
+            
             if (originalCall == null) {
                 return "錯誤：分機 " + extension + " 沒有活躍的通話可以轉接";
             }
@@ -723,16 +738,21 @@ public String validateTransferReadiness(String extension) {
      */
     public String checkLucentTransferCapabilities(String extension) {
         try {
-            var conn = phoneCallService.getExtensionConnection(extension);
-            if (conn == null) {
-                return "錯誤：分機 " + extension + " 未登入";
-            }
-            
             StringBuilder result = new StringBuilder();
             result.append("=== Lucent V15 系統轉接能力檢查 ===\n");
             result.append("分機: ").append(extension).append("\n");
             
-            Call activeCall = findActiveCall(extension, conn);
+            // 使用 PhoneCallService 獲取活躍通話
+            Call activeCall = phoneCallService.getActiveCall(extension);
+            
+            // 如果沒找到，嘗試直接查找連線
+            if (activeCall == null) {
+                var conn = phoneCallService.getExtensionConnection(extension);
+                if (conn != null) {
+                    activeCall = findActiveCall(extension, conn);
+                }
+            }
+            
             if (activeCall == null) {
                 result.append("狀態: 沒有活躍通話\n");
                 result.append("建議: 先建立一個通話再檢查轉接能力\n");
@@ -1006,15 +1026,20 @@ public String validateTransferReadiness(String extension) {
      */
     public String debugCallStatus(String extension) {
         try {
-            var conn = phoneCallService.getExtensionConnection(extension);
-            if (conn == null) {
-                return "錯誤：分機 " + extension + " 未登入或連線不可用";
-            }
-            
             StringBuilder debug = new StringBuilder();
             debug.append("=== 分機 ").append(extension).append(" 通話狀態詳細調試 ===\n");
             
-            Call activeCall = findActiveCall(extension, conn);
+            // 使用 PhoneCallService 獲取活躍通話
+            Call activeCall = phoneCallService.getActiveCall(extension);
+            
+            // 如果沒找到，嘗試直接查找連線
+            if (activeCall == null) {
+                var conn = phoneCallService.getExtensionConnection(extension);
+                if (conn != null) {
+                    activeCall = findActiveCall(extension, conn);
+                }
+            }
+            
             if (activeCall == null) {
                 debug.append("沒有找到活躍通話\n");
                 return debug.toString();
@@ -1076,17 +1101,20 @@ public String validateTransferReadiness(String extension) {
         try {
             System.out.println("[TEST_TRANSFER] 測試分機 " + extension + " 的轉接能力");
             
-            // 1. 取得分機連線
-            var conn = phoneCallService.getExtensionConnection(extension);
-            if (conn == null) {
-                return "錯誤：分機 " + extension + " 未登入或連線不可用";
-            }
-            
             StringBuilder result = new StringBuilder();
             result.append("分機 ").append(extension).append(" 轉接能力測試:\n");
             
-            // 2. 檢查是否有活躍通話
-            Call activeCall = findActiveCall(extension, conn);
+            // 使用 PhoneCallService 獲取活躍通話
+            Call activeCall = phoneCallService.getActiveCall(extension);
+            
+            // 如果沒找到，嘗試直接查找連線
+            if (activeCall == null) {
+                var conn = phoneCallService.getExtensionConnection(extension);
+                if (conn != null) {
+                    activeCall = findActiveCall(extension, conn);
+                }
+            }
+            
             if (activeCall == null) {
                 result.append("- 沒有活躍通話可供測試\n");
                 result.append("- 建議：先建立一個通話再測試轉接能力\n");

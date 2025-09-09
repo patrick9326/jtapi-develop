@@ -54,7 +54,10 @@
       "WebFetch(domain:)",
       "Bash(tasklist)",
       "Bash(tasklist:*)",
-      "Bash(mvnw.cmd compile:*)"
+      "Bash(mvnw.cmd compile:*)",
+      "Bash(start http://localhost:8080/example-v2.html)",
+      "Bash(start http://localhost:8080/test-integration.html)",
+      "Bash(node:*)"
     ],
     "deny": []
   }

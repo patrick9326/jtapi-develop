@@ -338,14 +338,52 @@ public class UuiService {
                             String address = conn.getAddress().getName();
                             System.out.println("[UUI_SERVICE] 📞 發現連接地址: " + address);
                             
-                            // 判斷是來電者還是被叫者
-                            if (!address.equals(extension)) {
+                            // 嘗試使用 getCallingAddress 和 getCalledAddress 取得更準確的電話號碼
+                            String callingAddress = null;
+                            String calledAddress = null;
+                            
+                            try {
+                                java.lang.reflect.Method getCallingAddressMethod = conn.getClass().getMethod("getCallingAddress");
+                                Object callingAddrObj = getCallingAddressMethod.invoke(conn);
+                                if (callingAddrObj != null) {
+                                    callingAddress = callingAddrObj.toString();
+                                    System.out.println("[UUI_SERVICE] 📱 getCallingAddress: " + callingAddress);
+                                }
+                            } catch (Exception e) {
+                                System.out.println("[UUI_SERVICE] ⚠️ getCallingAddress 不可用: " + e.getMessage());
+                            }
+                            
+                            try {
+                                java.lang.reflect.Method getCalledAddressMethod = conn.getClass().getMethod("getCalledAddress");
+                                Object calledAddrObj = getCalledAddressMethod.invoke(conn);
+                                if (calledAddrObj != null) {
+                                    calledAddress = calledAddrObj.toString();
+                                    System.out.println("[UUI_SERVICE] 📱 getCalledAddress: " + calledAddress);
+                                }
+                            } catch (Exception e) {
+                                System.out.println("[UUI_SERVICE] ⚠️ getCalledAddress 不可用: " + e.getMessage());
+                            }
+                            
+                            // 優先使用 getCallingAddress 和 getCalledAddress 的結果，過濾 49**** Connection ID
+                            if (callingAddress != null && !callingAddress.equals(extension) && 
+                                !callingAddress.matches("49\\d{4}") && !callingAddress.isEmpty()) {
+                                callerInfo.callerNumber = callingAddress;
+                                foundInfo = true;
+                                System.out.println("[UUI_SERVICE] 📱 來電號碼 (來自 getCallingAddress): " + callingAddress);
+                            } else if (!address.equals(extension) && !address.matches("49\\d{4}")) {
                                 callerInfo.callerNumber = address;
                                 foundInfo = true;
-                                System.out.println("[UUI_SERVICE] 📱 來電號碼: " + address);
-                            } else {
+                                System.out.println("[UUI_SERVICE] 📱 來電號碼 (來自 getName): " + address);
+                            } else if (address.matches("49\\d{4}")) {
+                                System.out.println("[UUI_SERVICE] ⚠️ 忽略 Connection ID: " + address);
+                            }
+                            
+                            if (calledAddress != null) {
+                                callerInfo.calledNumber = calledAddress;
+                                System.out.println("[UUI_SERVICE] 📱 被叫號碼 (來自 getCalledAddress): " + calledAddress);
+                            } else if (address.equals(extension)) {
                                 callerInfo.calledNumber = address;
-                                System.out.println("[UUI_SERVICE] 📱 被叫號碼: " + address);
+                                System.out.println("[UUI_SERVICE] 📱 被叫號碼 (來自 getName): " + address);
                             }
                         }
                     }
@@ -486,14 +524,52 @@ public class UuiService {
                             String address = conn.getAddress().getName();
                             System.out.println("[UUI_SERVICE] 📞 發現連接地址: " + address);
                             
-                            // 判斷是來電者還是被叫者
-                            if (!address.equals(extension)) {
+                            // 嘗試使用 getCallingAddress 和 getCalledAddress 取得更準確的電話號碼
+                            String callingAddress = null;
+                            String calledAddress = null;
+                            
+                            try {
+                                java.lang.reflect.Method getCallingAddressMethod = conn.getClass().getMethod("getCallingAddress");
+                                Object callingAddrObj = getCallingAddressMethod.invoke(conn);
+                                if (callingAddrObj != null) {
+                                    callingAddress = callingAddrObj.toString();
+                                    System.out.println("[UUI_SERVICE] 📱 getCallingAddress: " + callingAddress);
+                                }
+                            } catch (Exception e) {
+                                System.out.println("[UUI_SERVICE] ⚠️ getCallingAddress 不可用: " + e.getMessage());
+                            }
+                            
+                            try {
+                                java.lang.reflect.Method getCalledAddressMethod = conn.getClass().getMethod("getCalledAddress");
+                                Object calledAddrObj = getCalledAddressMethod.invoke(conn);
+                                if (calledAddrObj != null) {
+                                    calledAddress = calledAddrObj.toString();
+                                    System.out.println("[UUI_SERVICE] 📱 getCalledAddress: " + calledAddress);
+                                }
+                            } catch (Exception e) {
+                                System.out.println("[UUI_SERVICE] ⚠️ getCalledAddress 不可用: " + e.getMessage());
+                            }
+                            
+                            // 優先使用 getCallingAddress 和 getCalledAddress 的結果，過濾 49**** Connection ID
+                            if (callingAddress != null && !callingAddress.equals(extension) && 
+                                !callingAddress.matches("49\\d{4}") && !callingAddress.isEmpty()) {
+                                callerInfo.callerNumber = callingAddress;
+                                foundInfo = true;
+                                System.out.println("[UUI_SERVICE] 📱 來電號碼 (來自 getCallingAddress): " + callingAddress);
+                            } else if (!address.equals(extension) && !address.matches("49\\d{4}")) {
                                 callerInfo.callerNumber = address;
                                 foundInfo = true;
-                                System.out.println("[UUI_SERVICE] 📱 來電號碼: " + address);
-                            } else {
+                                System.out.println("[UUI_SERVICE] 📱 來電號碼 (來自 getName): " + address);
+                            } else if (address.matches("49\\d{4}")) {
+                                System.out.println("[UUI_SERVICE] ⚠️ 忽略 Connection ID: " + address);
+                            }
+                            
+                            if (calledAddress != null) {
+                                callerInfo.calledNumber = calledAddress;
+                                System.out.println("[UUI_SERVICE] 📱 被叫號碼 (來自 getCalledAddress): " + calledAddress);
+                            } else if (address.equals(extension)) {
                                 callerInfo.calledNumber = address;
-                                System.out.println("[UUI_SERVICE] 📱 被叫號碼: " + address);
+                                System.out.println("[UUI_SERVICE] 📱 被叫號碼 (來自 getName): " + address);
                             }
                         }
                     }

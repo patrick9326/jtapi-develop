@@ -115,11 +115,11 @@ public class CSTALogMonitor {
     // 提供手動觸發方法
     public void triggerHoldDetection() {
         System.out.println("[CSTA_LOG_MONITOR] 手動觸發Hold檢測");
-        PhoneCallService.autoDetectCSTAHoldEvent();
+        directPushHoldEventToAll();
     }
     
     public void triggerUnholdDetection() {
         System.out.println("[CSTA_LOG_MONITOR] 手動觸發Unhold檢測");
-        PhoneCallService.autoDetectCSTAUnholdEvent();
+        directPushUnholdEventToAll();
     }
 }

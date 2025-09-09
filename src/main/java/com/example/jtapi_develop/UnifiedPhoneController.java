@@ -384,13 +384,19 @@ public class UnifiedPhoneController {
     // ========================================
     
     
+    @org.springframework.beans.factory.annotation.Value("${cti.username}")
+    private String ctiUsername;
+    
+    @org.springframework.beans.factory.annotation.Value("${cti.password}")
+    private String ctiPassword;
+
     /**
-     * 兼容舊版登入API
-     * GET /api/unified-phone/login?extension=ctiuser&password=Avaya123!
+     * 統一話機登入API (安全版本 - 使用後端配置的帳號密碼)
+     * POST /api/unified-phone/login
      */
-    @GetMapping("/login")
-    public CompletableFuture<String> login(@RequestParam String extension, @RequestParam String password) {
-        return phoneCallService.loginExtension(extension, password);
+    @PostMapping("/login")
+    public CompletableFuture<String> login() {
+        return phoneCallService.loginExtension(ctiUsername, ctiPassword);
     }
 
     /**

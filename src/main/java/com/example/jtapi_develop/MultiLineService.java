@@ -836,20 +836,46 @@ public class MultiLineService {
     
     /**
      * 找到通話中的對方號碼
+     * 修正版本：使用CallControlCall接口的標準方法直接獲取主叫和被叫號碼
      */
     private String findRemoteParty(Call call, String localExtension) {
         try {
-            Connection[] connections = call.getConnections();
-            for (Connection connection : connections) {
-                String addressName = connection.getAddress().getName();
-                if (!addressName.equals(localExtension)) {
-                    return addressName;
+            System.out.println("[MULTILINE] 🔍 尋找遠端號碼，本地分機: " + localExtension);
+            
+            // 將Call轉換為CallControlCall以使用getCallingAddress和getCalledAddress方法
+            if (call instanceof CallControlCall) {
+                CallControlCall controlCall = (CallControlCall) call;
+                
+                String callingNumber = controlCall.getCallingAddress().getName();
+                String calledNumber = controlCall.getCalledAddress().getName();
+                
+                System.out.println("[MULTILINE] 📞 主叫號碼: " + callingNumber);
+                System.out.println("[MULTILINE] 📞 被叫號碼: " + calledNumber);
+                
+                String remotePartyNumber;
+                
+                if (callingNumber.equals(localExtension)) {
+                    // 如果主叫方是自己，那麼對方就是被叫方（外播電話）
+                    remotePartyNumber = calledNumber;
+                    System.out.println("[MULTILINE] 📱 外播電話，對方號碼: " + remotePartyNumber);
+                } else {
+                    // 否則對方就是主叫方（來電）
+                    remotePartyNumber = callingNumber;
+                    System.out.println("[MULTILINE] 📞 來電，對方號碼: " + remotePartyNumber);
                 }
+                
+                System.out.println("[MULTILINE] 🎯 最終結果: " + remotePartyNumber);
+                return remotePartyNumber;
+            } else {
+                System.out.println("[MULTILINE] ⚠️ Call不是CallControlCall類型，無法獲取主叫被叫資訊");
+                return "未知";
             }
+            
         } catch (Exception e) {
-            System.err.println("[MULTILINE] 查找對方號碼失敗: " + e.getMessage());
+            System.err.println("[MULTILINE] ❌ 尋找遠端號碼失敗: " + e.getMessage());
+            e.printStackTrace();
+            return "未知";
         }
-        return "未知";
     }
     
     /**

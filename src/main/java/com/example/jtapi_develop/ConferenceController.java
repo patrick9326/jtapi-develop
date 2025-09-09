@@ -62,7 +62,7 @@ public class ConferenceController {
      * 查看所有會議狀態
      * POST /api/conference/status
      */
-    @PostMapping("/status")
+    @GetMapping("/status")
     public String getConferenceStatus() {
         return conferenceService.getConferenceStatus();
     }
@@ -71,7 +71,7 @@ public class ConferenceController {
      * 查看特定分機的會議狀態
      * POST /api/conference/status-by-extension?extension=1420
      */
-    @PostMapping("/status-by-extension")
+    @GetMapping("/status-by-extension")
     public String getConferenceStatusByExtension(@RequestParam String extension) {
         return conferenceService.getConferenceStatusByExtension(extension);
     }
@@ -100,7 +100,7 @@ public class ConferenceController {
      * 檢查會議準備狀態
      * POST /api/conference/validate-readiness?host=1420
      */
-    @PostMapping("/validate-readiness")
+    @GetMapping("/validate-readiness")
     public String validateConferenceReadiness(@RequestParam String host) {
         return conferenceService.validateConferenceReadiness(host);
     }
@@ -118,7 +118,7 @@ public class ConferenceController {
      * 詳細的通話狀態檢查
      * POST /api/conference/check-calls?host=1420
      */
-    @PostMapping("/check-calls")
+    @GetMapping("/check-calls")
     public String checkCallStates(@RequestParam String host) {
         try {
             String sessionId = conferenceService.extensionToSessionMap.get(host);

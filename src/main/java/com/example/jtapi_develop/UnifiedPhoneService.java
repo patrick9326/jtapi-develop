@@ -930,12 +930,18 @@ public class UnifiedPhoneService {
                                 }
                             }
                             
-                            // 找到對方號碼
-                            for (Connection callConn : callConnections) {
-                                String addr = callConn.getAddress().getName();
-                                if (!addr.equals(extension)) {
-                                    result.append(" ↔ ").append(addr);
-                                    break;
+                            // 找到對方號碼 - 使用修正後的邏輯過濾 Connection ID
+                            String remoteParty = findRemoteParty(call, extension);
+                            if (!"未知".equals(remoteParty)) {
+                                result.append(" ↔ ").append(remoteParty);
+                            } else {
+                                // 如果 findRemoteParty 找不到，使用原來的邏輯作為備選
+                                for (Connection callConn : callConnections) {
+                                    String addr = callConn.getAddress().getName();
+                                    if (!addr.equals(extension) && !addr.matches("49\\d{4}")) {
+                                        result.append(" ↔ ").append(addr);
+                                        break;
+                                    }
                                 }
                             }
                         }
@@ -2098,33 +2104,44 @@ public class UnifiedPhoneService {
 
     /**
      * 根據通話對象和本地分機號，找到遠端分機號
+     * 修正版本：使用CallControlCall接口的標準方法直接獲取主叫和被叫號碼
      */
     private String findRemoteParty(Call call, String localExtension) {
         try {
-            Connection[] connections = call.getConnections();
-            String bestMatch = null;
+            System.out.println("[UNIFIED_PHONE] 🔍 尋找遠端號碼，本地分機: " + localExtension);
             
-            for (Connection connection : connections) {
-                String addressName = connection.getAddress().getName();
+            // 將Call轉換為CallControlCall以使用getCallingAddress和getCalledAddress方法
+            if (call instanceof CallControlCall) {
+                CallControlCall controlCall = (CallControlCall) call;
                 
-                // 跳過本地分機
-                if (addressName.equals(localExtension)) {
-                    continue;
+                String callingNumber = controlCall.getCallingAddress().getName();
+                String calledNumber = controlCall.getCalledAddress().getName();
+                
+                System.out.println("[UNIFIED_PHONE] 📞 主叫號碼: " + callingNumber);
+                System.out.println("[UNIFIED_PHONE] 📞 被叫號碼: " + calledNumber);
+                
+                String remotePartyNumber;
+                
+                if (callingNumber.equals(localExtension)) {
+                    // 如果主叫方是自己，那麼對方就是被叫方（外播電話）
+                    remotePartyNumber = calledNumber;
+                    System.out.println("[UNIFIED_PHONE] 📱 外播電話，對方號碼: " + remotePartyNumber);
+                } else {
+                    // 否則對方就是主叫方（來電）
+                    remotePartyNumber = callingNumber;
+                    System.out.println("[UNIFIED_PHONE] 📞 來電，對方號碼: " + remotePartyNumber);
                 }
                 
-                // 優先選擇4位數分機號
-                if (addressName.matches("\\d{4}")) {
-                    return addressName; // 找到分機號，立即返回
-                }
-                
-                // 備選：任何非本地的號碼
-                if (bestMatch == null) {
-                    bestMatch = addressName;
-                }
+                System.out.println("[UNIFIED_PHONE] 🎯 最終結果: " + remotePartyNumber);
+                return remotePartyNumber;
+            } else {
+                System.out.println("[UNIFIED_PHONE] ⚠️ Call不是CallControlCall類型，無法獲取主叫被叫資訊");
+                return "未知";
             }
             
-            return bestMatch != null ? bestMatch : "未知";
         } catch (Exception e) {
+            System.out.println("[UNIFIED_PHONE] ❌ 尋找遠端號碼失敗: " + e.getMessage());
+            e.printStackTrace();
             return "未知";
         }
     }

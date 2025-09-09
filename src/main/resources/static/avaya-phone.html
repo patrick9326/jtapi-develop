@@ -18,7 +18,7 @@
 
         body {
             font-family: 'Microsoft JhengHei', Arial, sans-serif;
-            background: #f0f0f0;
+            background: transparent;
             min-height: 100vh;
             display: flex;
             flex-direction: column;
@@ -33,6 +33,7 @@
             box-shadow: 0 4px 20px rgba(0,0,0,0.1);
             width: 400px;
             text-align: center;
+            pointer-events: auto;
         }
 
         .login-container h1 {
@@ -103,6 +104,7 @@
             padding: 0 20px;
             box-shadow: 0 4px 15px rgba(0,0,0,0.2);
             margin: 0 auto;
+            pointer-events: auto;
         }
 
         .control-left {
@@ -142,10 +144,34 @@
             font-size: 14px;
             font-weight: 600;
             transition: all 0.3s;
+            position: relative;
+            z-index: 1;
         }
 
         .logout-btn-bar:hover {
             background: #c82333;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+
+        /* 登出按鈕不再需要下拉選單樣式 */
+
+        /* 登入Agent按鈕樣式 */
+        .login-agent-btn {
+            padding: 8px 16px;
+            background: #28a745;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            margin-left: 10px;
+            transition: all 0.3s;
+        }
+
+        .login-agent-btn:hover {
+            background: #218838;
             transform: translateY(-2px);
             box-shadow: 0 4px 12px rgba(0,0,0,0.15);
         }
@@ -278,12 +304,14 @@
         .modal {
             display: none;
             position: fixed;
-            z-index: 1000;
+            z-index: 999999;
             left: 0;
             top: 0;
-            width: 100%;
-            height: 100%;
+            width: 100vw;
+            height: 100vh;
             background-color: rgba(0,0,0,0.5);
+            transform: translateZ(0);
+            pointer-events: auto;
         }
 
         .modal-content {
@@ -343,6 +371,7 @@
             max-height: 400px;
             overflow-y: auto;
             z-index: 1000;
+            pointer-events: auto;
         }
 
         .monitor-header {
@@ -541,53 +570,6 @@
             display: none;
         }
 
-        .uui-popup {
-            display: none;
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            width: 350px;
-            background-color: #fff;
-            border-radius: 8px;
-            box-shadow: 0 5px 25px rgba(0,0,0,0.2);
-            z-index: 2000;
-            overflow: hidden;
-            border-top: 5px solid #007bff;
-            transition: all 0.3s ease-in-out;
-        }
-
-        .uui-header {
-            background-color: #f8f9fa;
-            padding: 10px 15px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            border-bottom: 1px solid #dee2e6;
-        }
-
-        .uui-header h3 {
-            margin: 0;
-            font-size: 16px;
-            color: #333;
-        }
-
-        .uui-close-btn {
-            background: none;
-            border: none;
-            font-size: 20px;
-            cursor: pointer;
-            color: #6c757d;
-        }
-
-        .uui-content {
-            padding: 15px;
-            font-size: 14px;
-            line-height: 1.6;
-        }
-
-        .uui-content strong {
-            color: #495057;
-        }
     </style>
 </head>
 <body>
@@ -643,18 +625,11 @@
             
             <div class="control-right">
                 <button class="logout-btn-bar" onclick="logout()">登出</button>
+                <button class="login-agent-btn" id="loginAgentBtn" onclick="reloginAgent()" style="display: none;">登入Agent</button>
             </div>
         </div>
         
-        <!-- Google Docs 文件嵌入 -->
-        <div class="youtube-container">
-            <iframe src="http://192.168.12.246/passwd.asp" 
-                title="Google Docs" 
-                frameborder="0" 
-                allowfullscreen>
-            </iframe>
-        </div>
-        
+       
         <!-- 多線控制區域 -->
         <div id="multilinePanel" style="display: none; position: fixed; top: 80px; left: 50%; transform: translateX(-50%); width: 90%; max-width: 1000px; background: white; padding: 0; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); z-index: 2000;">
             <div id="linesList" class="lines-container">
@@ -739,6 +714,7 @@
     <script>
         let isLoggedIn = false;
         let agentLoggedIn = false;
+        let agentOnlyLoggedOut = false; // 新增：僅Agent登出狀態
         let currentAgentNumber = '';
         let currentMonitorTarget = '';
         let eventSource = null; 
@@ -806,7 +782,11 @@ async function login() {
         currentExtension = extension;
         currentAgentNumber = agentId;
 
-        const ctiResponse = await fetch(`/api/unified-phone/login?extension=ctiuser&password=Avaya123!`, { method: 'GET' });
+        const ctiResponse = await fetch('/api/unified-phone/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ extension: 'ctiuser', password: 'Avaya123!' })
+        });
         const ctiResult = await ctiResponse.text();
 
         if (!(ctiResult.includes('成功') || ctiResult.includes('登入'))) {
@@ -902,16 +882,84 @@ async function login() {
                 document.getElementById('phoneInterface').style.display = 'none';
                 isLoggedIn = false;
                 agentLoggedIn = false;
+                agentOnlyLoggedOut = false; // 重置Agent專用登出狀態
                 currentAgentNumber = '';
+                
+                // 隱藏登入Agent按鈕
+                document.getElementById('loginAgentBtn').style.display = 'none';
                 
                 // 重置控制條中的狀態顯示
                 document.getElementById('extensionInfo').textContent = '分機: --';
                 document.getElementById('agentStatusBar').textContent = 'Agent: 未登入';
                 document.getElementById('agentStatus').textContent = '未登入';
+                document.getElementById('agentStatus').style.color = '';
 
                 console.log('✅ 系統登出完成，介面已重置');
                 // alert('已登出');
             }
+        }
+
+        // =================================================================
+        // 登出按鈕已改為直接點擊，不再需要下拉選單控制函數
+        // =================================================================
+
+        // =================================================================
+        // Agent登出相關函數
+        // =================================================================
+
+        async function reloginAgent() {
+            try {
+                console.log('開始重新登入Agent...');
+                
+                const agentId = currentAgentNumber; // 使用之前的Agent ID
+                
+                // 重新登入Agent
+                const agentResponse = await fetch('/api/agent/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        extension: currentExtension,
+                        agentId: agentId
+                    })
+                });
+                const agentResult = await agentResponse.text();
+                console.log('Agent登入結果:', agentResult);
+
+                if (!agentResult.includes('成功')) {
+                    throw new Error('Agent登入失敗: ' + agentResult);
+                }
+                
+                // 更新狀態
+                agentLoggedIn = true;
+                agentOnlyLoggedOut = false;
+                
+                // 更新UI
+                updateUIForAgentRelogin();
+                
+                console.log('✅ Agent重新登入成功');
+                
+            } catch (error) {
+                console.error('Agent重新登入失敗:', error);
+                alert('Agent重新登入失敗: ' + error.message);
+            }
+        }
+
+        function updateUIForAgentLogout() {
+            // 顯示登入Agent按鈕
+            document.getElementById('loginAgentBtn').style.display = 'inline-block';
+            
+            // 更新狀態顯示
+            document.getElementById('agentStatus').textContent = 'Agent已登出，授權保持';
+            document.getElementById('agentStatus').style.color = '#ff6b00';
+        }
+
+        function updateUIForAgentRelogin() {
+            // 隱藏登入Agent按鈕
+            document.getElementById('loginAgentBtn').style.display = 'none';
+            
+            // 更新狀態顯示
+            document.getElementById('agentStatus').textContent = '已登入';
+            document.getElementById('agentStatus').style.color = '#28a745';
         }
 
         // =================================================================
@@ -921,23 +969,62 @@ async function sendHeartbeat() {
     if (!currentLicenseSessionId) {
         console.log('尚未登入，停止發送心跳');
         stopHeartbeat();
-
         return;
     }
 
     try {
         console.log('💓 Sending heartbeat...', currentLicenseSessionId);
-        const response = await fetch('/api/license/heartbeat', {
+        
+        // 1. 發送心跳
+        const heartbeatResponse = await fetch('/api/license/heartbeat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ sessionId: currentLicenseSessionId })
         });
 
-        if (!response.ok) {
-            console.error('心跳發送失敗:', response.statusText);
+        if (!heartbeatResponse.ok) {
+            console.error('心跳發送失敗:', heartbeatResponse.statusText);
         }
+
+        // 2. 檢查授權狀態
+        const licenseCheckResponse = await fetch(`/api/license-management/check-session?sessionId=${currentLicenseSessionId}`);
+        if (licenseCheckResponse.ok) {
+            const licenseStatus = await licenseCheckResponse.json();
+            if (!licenseStatus.valid) {
+                console.warn('⚠️ 授權已失效:', licenseStatus.reason);
+                await handleLicenseExpired(licenseStatus.reason);
+                return;
+            }
+        } else {
+            console.warn('⚠️ 無法檢查授權狀態，可能授權已失效');
+            await handleLicenseExpired('無法檢查授權狀態');
+        }
+
     } catch (error) {
-        console.error('心跳發送時發生網路錯誤:', error);
+        console.error('心跳或授權檢查時發生錯誤:', error);
+        // 網路錯誤時也可能需要登出，視情況而定
+    }
+}
+
+// 處理授權失效的函數
+async function handleLicenseExpired(reason) {
+    console.error('🚫 授權失效，自動登出:', reason);
+    
+    // 停止心跳檢查
+    stopHeartbeat();
+    
+    // 顯示警告信息給用戶
+    const message = `授權已失效: ${reason}\n系統將自動登出，請重新登入。`;
+    alert(message);
+    
+    try {
+        // 執行登出流程
+        await logout();
+        
+    } catch (error) {
+        console.error('自動登出時發生錯誤:', error);
+        // 強制刷新頁面
+        location.reload();
     }
 }
 
@@ -1014,13 +1101,57 @@ function stopHeartbeat() {
             }
         }
 
-        function toggleTransfer() {
-            // 關閉其他下拉選單
-            document.getElementById('agentDropdown').style.display = 'none';
-            document.getElementById('multilinePanel').style.display = 'none';
+        // 統一關閉所有彈窗和下拉選單的函數
+        function closeAllModalsAndDropdowns() {
+            // 關閉所有模態框
+            const modals = [
+                'dialModal',
+                'transferInputModal', 
+                'confirmModal',
+                'multilineDialModal'
+            ];
             
+            modals.forEach(modalId => {
+                const modal = document.getElementById(modalId);
+                if (modal) {
+                    modal.style.display = 'none';
+                }
+            });
+            
+            // 關閉所有下拉選單
+            const dropdowns = [
+                'agentDropdown',
+                'transferDropdown'
+            ];
+            
+            dropdowns.forEach(dropdownId => {
+                const dropdown = document.getElementById(dropdownId);
+                if (dropdown) {
+                    dropdown.style.display = 'none';
+                }
+            });
+            
+            // 關閉多線面板
+            const multilinePanel = document.getElementById('multilinePanel');
+            if (multilinePanel) {
+                multilinePanel.style.display = 'none';
+            }
+            
+            console.log('🔄 已關閉所有彈窗和下拉選單');
+        }
+
+        function toggleTransfer() {
             const dropdown = document.getElementById('transferDropdown');
-            dropdown.style.display = dropdown.style.display === 'block' ? 'none' : 'block';
+            const isVisible = dropdown.style.display === 'block';
+            
+            if (!isVisible) {
+                // 先關閉所有其他彈窗和下拉選單
+                closeAllModalsAndDropdowns();
+                // 然後打開轉接下拉選單
+                dropdown.style.display = 'block';
+            } else {
+                dropdown.style.display = 'none';
+            }
         }
 
         // 轉接相關變數
@@ -1028,6 +1159,9 @@ function stopHeartbeat() {
         let currentConfirmType = null;
 
         function openConfirmModal(type, title, description) {
+            // 先關閉所有其他彈窗和下拉選單
+            closeAllModalsAndDropdowns();
+            
             console.log('openConfirmModal called:', type, title, description);
             currentConfirmType = type;
             document.getElementById('confirmTitle').textContent = title;
@@ -1070,15 +1204,14 @@ function stopHeartbeat() {
 
         function openTransferInputModal(type, title, description) {
             currentTransferType = type;
-            document.getElementById('transferInputTitle').textContent = title;
-            document.getElementById('transferInputDescription').textContent = description;
-            document.getElementById('transferInputNumber').value = '';
-            document.getElementById('transferInputModal').style.display = 'block';
+            // 通知主頁面顯示轉接彈窗
+            window.parent.postMessage({
+                type: 'show-transfer-modal',
+                title: title,
+                transferType: type
+            }, '*');
             // 關閉下拉選單
             document.getElementById('transferDropdown').style.display = 'none';
-            setTimeout(() => {
-                document.getElementById('transferInputNumber').focus();
-            }, 100);
         }
 
         function closeTransferInputModal() {
@@ -1114,7 +1247,7 @@ function stopHeartbeat() {
                         break;
                 }
                 
-                const response = await fetch(apiEndpoint);
+                const response = await fetch(apiEndpoint, { method: 'POST' });
                 const result = await response.text();
                 
                 // 先記住轉接類型，再關閉彈窗
@@ -1199,7 +1332,7 @@ function stopHeartbeat() {
             try {
                 const response = await fetch(`/api/conference/establish?host=${currentExtension}`, { method: 'POST' });
                 const result = await response.text();
-                // alert('建立會議: ' + result);
+                alert('建立會議: ' + result);
             } catch (error) {
                 alert('建立會議失敗: ' + error.message);
             }
@@ -1217,10 +1350,10 @@ function stopHeartbeat() {
         }
 
         function dial() {
-            document.getElementById('dialModal').style.display = 'block';
-            setTimeout(() => {
-                document.getElementById('dialNumber').focus();
-            }, 100);
+            // 通知主頁面顯示撥號彈窗
+            window.parent.postMessage({
+                type: 'show-dial-modal'
+            }, '*');
         }
 
         function closeDialModal() {
@@ -1246,12 +1379,17 @@ function stopHeartbeat() {
         }
 
         function toggleAgentDropdown() {
-            // 關閉其他下拉選單
-            document.getElementById('transferDropdown').style.display = 'none';
-            document.getElementById('multilinePanel').style.display = 'none';
-            
             const dropdown = document.getElementById('agentDropdown');
-            dropdown.style.display = dropdown.style.display === 'block' ? 'none' : 'block';
+            const isVisible = dropdown.style.display === 'block';
+            
+            if (!isVisible) {
+                // 先關閉所有其他彈窗和下拉選單
+                closeAllModalsAndDropdowns();
+                // 然後打開Agent下拉選單
+                dropdown.style.display = 'block';
+            } else {
+                dropdown.style.display = 'none';
+            }
         }
 
 
@@ -1308,16 +1446,10 @@ function stopHeartbeat() {
 
 
         async function toggleMonitor() {
-            const window = document.getElementById('monitorWindow');
-            if (window.style.display === 'none' || window.style.display === '') {
-                window.style.display = 'block';
-                document.getElementById('monitorStatus').style.display = 'block';
-                // 初始化監聽列表
-                document.getElementById('extensionList').innerHTML = await getDefaultMonitorList();
-                await refreshMonitorList();
-            } else {
-                window.style.display = 'none';
-            }
+            // 通知主頁面顯示監聽視窗
+            window.parent.postMessage({
+                type: 'show-monitor-window'
+            }, '*');
         }
 
         async function openMonitor() {
@@ -1468,7 +1600,11 @@ function stopHeartbeat() {
             try {
                 // 先確保 CTI 登入
                 try {
-                    const loginResponse = await fetch('/api/unified-phone/login?extension=ctiuser&password=Avaya123!');
+                    const loginResponse = await fetch('/api/unified-phone/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ extension: 'ctiuser', password: 'Avaya123!' })
+                    });
                     const loginResult = await loginResponse.text();
                     console.log('CTI 登入檢查:', loginResult);
                 } catch (loginError) {
@@ -1543,7 +1679,11 @@ function stopHeartbeat() {
             try {
                 // 先確保 CTI 登入
                 try {
-                    const loginResponse = await fetch('/api/unified-phone/login?extension=ctiuser&password=Avaya123!');
+                    const loginResponse = await fetch('/api/unified-phone/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ extension: 'ctiuser', password: 'Avaya123!' })
+                    });
                     const loginResult = await loginResponse.text();
                     console.log('CTI 登入檢查:', loginResult);
                 } catch (loginError) {
@@ -1603,7 +1743,12 @@ function stopHeartbeat() {
 
         async function toggleMultiline() {
             const panel = document.getElementById('multilinePanel');
-            if (panel.style.display === 'none' || panel.style.display === '') {
+            const isVisible = panel.style.display === 'block';
+            
+            if (!isVisible) {
+                // 先關閉所有其他彈窗和下拉選單
+                closeAllModalsAndDropdowns();
+                // 然後打開多線面板
                 panel.style.display = 'block';
                 await refreshLines();
             } else {
@@ -2027,6 +2172,9 @@ function stopHeartbeat() {
         let currentDialLineNum = null;
 
         function openMultilineDialModal(lineNum) {
+            // 先關閉所有其他彈窗和下拉選單  
+            closeAllModalsAndDropdowns();
+            
             currentDialLineNum = lineNum;
             document.getElementById('multilineDialTitle').textContent = `線路 ${lineNum} 撥號`;
             document.getElementById('multilineDialDescription').textContent = `在線路 ${lineNum} 上撥打電話`;
@@ -2333,16 +2481,8 @@ function stopHeartbeat() {
                 refreshLines();
                 checkIncomingCallsStatus();
                 
-                // 2. 接著，只針對特定事件執行額外操作 (例如 UUI 彈窗)
-                console.log('[UUI] 檢查事件類型:', eventData.eventType);
-                if (eventData.eventType === 'RINGING') {
-                    // 如果是響鈴事件，延選1秒後獲取 UUI 資料
-                    setTimeout(() => {
-                        fetchAndDisplayUuiData(currentExtension);
-                    }, 1000);
-                } else if (eventData.eventType === 'DROPPED') {
-                    // 如果是掛斷事件，隱藏 UUI 彈窗並更新 Agent 狀態
-                    hideUuiPopup();
+                if (eventData.eventType === 'DROPPED') {
+                    // 如果是掛斷事件，更新 Agent 狀態
                     updateAgentStatusDisplay();
                 }
 
@@ -2564,6 +2704,52 @@ function stopHeartbeat() {
             connectToSseEvents();
         });*/
 
+        // 透明度檢測功能
+        function setupTransparencyDetection() {
+            document.body.addEventListener('click', function(e) {
+                // 檢查點擊位置是否在透明區域
+                if (isTransparentAt(e.clientX, e.clientY)) {
+                    // 透明區域，讓事件穿透到父窗口
+                    window.parent.postMessage({
+                        type: 'click-through',
+                        x: e.clientX,
+                        y: e.clientY
+                    }, '*');
+                    e.preventDefault();
+                    e.stopPropagation();
+                }
+            });
+        }
+        
+        function isTransparentAt(x, y) {
+            // 創建一個臨時 canvas 來檢測透明度
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            
+            // 將當前頁面內容繪製到 canvas
+            html2canvas(document.body, {
+                canvas: canvas,
+                backgroundColor: null,
+                allowTaint: true,
+                useCORS: true
+            }).then(function() {
+                const imageData = ctx.getImageData(x, y, 1, 1);
+                const alpha = imageData.data[3]; // alpha 通道
+                return alpha === 0; // 完全透明
+            });
+            
+            // 簡化版本：檢查點擊位置是否有元素
+            const elementAtPoint = document.elementFromPoint(x, y);
+            return elementAtPoint === document.body || elementAtPoint === document.documentElement;
+        }
+        
+        // 頁面載入後設置透明度檢測
+        window.addEventListener('load', function() {
+            setupTransparencyDetection();
+        });
+
         // 頁面清理
         window.addEventListener('beforeunload', function() {
             if (multilineRefreshInterval) {
@@ -2646,201 +2832,6 @@ function stopHeartbeat() {
             await intrude(extension);
         }
         
-        // ========== UUI 功能相關 ==========
-
-        function showUuiPopup() {
-            document.getElementById('uuiPopup').style.display = 'block';
-        }
-
-        function hideUuiPopup() {
-            document.getElementById('uuiPopup').style.display = 'none';
-            document.getElementById('uuiContent').innerHTML = '正在載入...'; // 重置內容
-        }
-
-        // UUI去重機制
-        let lastUuiFetchTime = 0;
-        let isUuiFetching = false;
-        
-        async function fetchAndDisplayUuiData(extension, retryCount = 0) {
-            // 避免重複調用：如果正在獲取或最近1秒內已獲取，則跳過
-            const now = Date.now();
-            if (isUuiFetching || (now - lastUuiFetchTime) < 1000) {
-                console.log('[UUI] 跳過重複調用 (正在獲取中或距離上次調用不到1秒)');
-                return;
-            }
-            
-            isUuiFetching = true;
-            lastUuiFetchTime = now;
-            console.log('[UUI] 正在為分機 ' + extension + ' 獲取來電資訊和 UUI 資料... (嘗試 ' + (retryCount + 1) + ')');
-            try {
-                const response = await fetch(`/api/uui/data?extension=${extension}`, { method: 'POST' });
-                const data = await response.json();
-                
-                console.log('[UUI] API 回應狀態:', response.status);
-                console.log('[UUI] API 回應資料:', data);
-
-                const uuiContent = document.getElementById('uuiContent');
-
-                if (data.status === 'success') {
-                    console.log('[UUI] ✅ 成功獲取資料:', data);
-                    
-                    let htmlContent = '';
-                    
-                    // === 統一的來電資訊面板 ===
-                    htmlContent += '<div style="background: #f8f9fa; padding: 12px; border-radius: 6px; margin-bottom: 12px;">';
-                    htmlContent += '<h4 style="margin: 0 0 8px 0; color: #495057; font-size: 14px;">📞 來電者資訊</h4>';
-                    
-                    // 來電者號碼
-                    if (data.callerNumber) {
-                        htmlContent += `<div style="margin-bottom: 4px;"><strong>號碼:</strong> <span style="font-family: monospace; background: #e9ecef; padding: 2px 6px; border-radius: 3px;">${data.callerNumber}</span></div>`;
-                    }
-                    
-                    // 來電者名稱
-                    if (data.callerName && data.callerName.trim() !== '') {
-                        htmlContent += `<div style="margin-bottom: 4px;"><strong>名稱:</strong> <span style="color: #28a745; font-weight: 500;">${data.callerName}</span></div>`;
-                    }
-                    
-                    // 被叫號碼
-                    if (data.calledNumber) {
-                        htmlContent += `<div style="margin-bottom: 4px;"><strong>撥入分機:</strong> <span style="font-family: monospace;">${data.calledNumber}</span></div>`;
-                    }
-                    
-                    // UUI資訊 (如果有的話)
-                    if (data.parsedFields && Object.keys(data.parsedFields).length > 0) {
-                        // 過濾掉來電者相關的字段，只顯示真正的UUI資料
-                        const uuiFields = Object.entries(data.parsedFields).filter(([key, value]) => 
-                            !['caller_number', 'caller_name', 'called_number'].includes(key)
-                        );
-                        
-                        if (uuiFields.length > 0) {
-                            htmlContent += `<div style="margin-bottom: 4px; margin-top: 8px;"><strong>UUI資訊:</strong></div>`;
-                            
-                            // 為了讓顯示更友好，定義欄位名稱的中文翻譯
-                            const fieldNames = {
-                                'id': '客戶編號',
-                                'customer_id': '客戶編號',
-                                'queue': '服務佇列',
-                                'lang': '語言偏好',
-                                'language': '語言偏好',
-                                'ivr_path': 'IVR 路徑',
-                                'ticket_id': '工單號碼',
-                                'ticket': '工單號碼',
-                                'priority': '優先級',
-                                'vip': 'VIP 狀態',
-                                'department': '部門',
-                                'product': '產品類別',
-                                'case_type': '案件類型'
-                            };
-                            
-                            // 顯示UUI欄位（縮排顯示）
-                            for (const [key, value] of uuiFields) {
-                                const displayName = fieldNames[key] || key;
-                                htmlContent += `<div style="margin-bottom: 4px; margin-left: 16px;"><strong>${displayName}:</strong> <span style="color: #1976d2;">${value}</span></div>`;
-                            }
-                        }
-                    }
-                    
-                    htmlContent += '</div>';
-                    
-                    // === 第三部分：技術資訊（可收合） ===
-                    if (data.decodedData && data.timestamp) {
-                        htmlContent += '<details style="margin-top: 12px;">';
-                        htmlContent += '<summary style="cursor: pointer; color: #6c757d; font-size: 12px;">📋 技術詳情</summary>';
-                        htmlContent += '<div style="margin-top: 8px; padding: 8px; background: #f8f9fa; border-radius: 4px; font-size: 11px; color: #6c757d;">';
-                        
-                        if (data.decodedData) {
-                            htmlContent += `<div><strong>解碼資料:</strong> ${data.decodedData}</div>`;
-                        }
-                        if (data.timestamp) {
-                            htmlContent += `<div style="margin-top: 4px;"><strong>時間:</strong> ${new Date(data.timestamp).toLocaleString()}</div>`;
-                        }
-                        
-                        htmlContent += '</div>';
-                        htmlContent += '</details>';
-                    }
-                    
-                    // 將組合好的 HTML 內容放入彈窗
-                    uuiContent.innerHTML = htmlContent;
-                    showUuiPopup();
-                    isUuiFetching = false;
-                } else {
-                    console.log('[UUI] ⚠️ 未找到來電資訊:', data.message);
-                    
-                    // 如果是第一次嘗試且沒有資料，等待 2 秒後重試一次
-                    if (retryCount === 0) {
-                        console.log('[UUI] 🔄 沒有找到資料，2秒後重試一次...');
-                        // 重試前先重設標誌
-                        isUuiFetching = false;
-                        setTimeout(() => {
-                            fetchAndDisplayUuiData(extension, 1);
-                        }, 2000);
-                    } else {
-                        console.log('[UUI] ❌ 重試後仍然沒有資料');
-                        isUuiFetching = false;
-                        
-                        // 顯示一個提示訊息
-                        document.getElementById('uuiContent').innerHTML = `
-                            <div style="text-align: center; padding: 20px; color: #666;">
-                                <p>📞 此來電沒有額外資訊</p>
-                                <p style="font-size: 12px; margin-top: 10px;">無法獲取來電者詳細資訊或 UUI 資料</p>
-                            </div>
-                        `;
-                        showUuiPopup();
-                        
-                        // 3秒後自動隱藏
-                        setTimeout(() => {
-                            hideUuiPopup();
-                        }, 3000);
-                    }
-                }
-
-            } catch (error) {
-                console.error('[UUI] ❌ 獲取資料失敗:', error);
-                
-                if (retryCount === 0) {
-                    console.log('[UUI] 🔄 網路錯誤，1秒後重試...');
-                    // 重試前先重設標誌
-                    isUuiFetching = false;
-                    setTimeout(() => {
-                        fetchAndDisplayUuiData(extension, 1);
-                    }, 1000);
-                } else {
-                    document.getElementById('uuiContent').textContent = '獲取資料失敗。';
-                    showUuiPopup();
-                    isUuiFetching = false;
-                }
-            } finally {
-                // 確保標誌被重設
-                if (retryCount > 0) isUuiFetching = false;
-            }
-        }
-        
-        // *** 新增測試函數 ***
-        async function testUuiPopup() {
-            console.log('[UUI] 手動測試 UUI 彈窗...');
-            
-            try {
-                // 首先創建測試資料
-                const createResponse = await fetch(`/api/uui/test?extension=${currentExtension}`, { method: 'POST' });
-                const createResult = await createResponse.json();
-                
-                console.log('[UUI] 測試資料創建結果:', createResult);
-                
-                if (createResult.status === 'success') {
-                    // 等待一下讓資料儲存完成
-                    setTimeout(() => {
-                        // 然後顯示UUI彈窗
-                        fetchAndDisplayUuiData(currentExtension);
-                    }, 500);
-                } else {
-                    alert('創建測試資料失敗');
-                }
-            } catch (error) {
-                console.error('[UUI] 創建測試資料失敗:', error);
-                alert('創建測試資料失敗: ' + error.message);
-            }
-        }
-        
         // *** 測試監聽SSE功能 ***
         async function testMonitorSse() {
             try {
@@ -2880,7 +2871,7 @@ function stopHeartbeat() {
         async function testExtensionListener(extension = currentExtension) {
             try {
                 console.log('[LISTENER_TEST] 測試分機監聽器:', extension);
-                const response = await fetch(`/api/phone/force-setup-listener?extension=${extension}`, {
+                const response = await fetch(`/api/unified-phone/setup-listener?ext=${extension}`, {
                     method: 'POST'
                 });
                 const result = await response.text();
@@ -2916,14 +2907,5 @@ function stopHeartbeat() {
         }
     </script>
 
-    <div class="uui-popup" id="uuiPopup">
-        <div class="uui-header">
-            <h3>📞 客戶來電資訊 (UUI)</h3>
-            <button class="uui-close-btn" onclick="hideUuiPopup()">&times;</button>
-        </div>
-        <div class="uui-content" id="uuiContent">
-            正在載入...
-        </div>
-    </div>
 </body>
 </html>

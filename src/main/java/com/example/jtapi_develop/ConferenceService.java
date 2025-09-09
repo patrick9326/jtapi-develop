@@ -68,8 +68,11 @@ public class ConferenceService {
                 return "錯誤：分機 " + hostExtension + " 未登入或連線不可用";
             }
             
-            // 2. 找到原始通話（Host ↔ A）
-            Call originalCall = findActiveCall(hostExtension, conn);
+            // 2. 找到原始通話（Host ↔ A）- 優先使用 PhoneCallService.getActiveCall
+            Call originalCall = phoneCallService.getActiveCall(hostExtension);
+            if (originalCall == null) {
+                originalCall = findActiveCall(hostExtension, conn);
+            }
             if (originalCall == null) {
                 return "錯誤：分機 " + hostExtension + " 沒有活躍的通話可以建立會議";
             }
@@ -121,6 +124,11 @@ public class ConferenceService {
             session.consultCall = consultCall;
             session.participants.add(originalParticipant);
             session.participants.add(hostExtension);
+            
+            System.out.println("[CONFERENCE] 初始參與者記錄:");
+            System.out.println("  - 原始參與者（系統記錄）: " + originalParticipant);
+            System.out.println("  - 會議主持人: " + hostExtension);
+            System.out.println("  - 被邀請者（用戶輸入）: " + invitedExtension + " （等待系統確認實際格式）");
             activeSessions.put(session.sessionId, session);
             extensionToSessionMap.put(hostExtension, session.sessionId);
             
@@ -180,6 +188,10 @@ public class ConferenceService {
             
             // 檢查原始通話狀態
             Connection[] originalConnections = originalControlCall.getConnections();
+            if (originalConnections == null) {
+                debugInfo.append("錯誤：原始通話連線為 null，通話可能已結束\n");
+                return debugInfo.toString();
+            }
             debugInfo.append("原始通話連線數: ").append(originalConnections.length).append("\n");
             
             boolean hostInOriginalCall = false;
@@ -205,6 +217,10 @@ public class ConferenceService {
             
             // 檢查諮詢通話狀態
             Connection[] consultConnections = consultControlCall.getConnections();
+            if (consultConnections == null) {
+                debugInfo.append("錯誤：諮詢通話連線為 null，通話可能已結束\n");
+                return debugInfo.toString();
+            }
             debugInfo.append("諮詢通話連線數: ").append(consultConnections.length).append("\n");
             
             boolean hostInConsultCall = false;
@@ -217,9 +233,38 @@ public class ConferenceService {
                 if (conn.getAddress().getName().equals(hostExtension)) {
                     hostInConsultCall = true;
                 }
-                if (conn.getAddress().getName().equals(session.invitedExtension) && 
-                    conn.getState() == Connection.CONNECTED) {
+                String connAddress = conn.getAddress().getName();
+                debugInfo.append("  檢查連線: ").append(connAddress).append(" vs 期望: ").append(session.invitedExtension).append("\n");
+                
+                // 檢查是否是目標分機（考慮不同的號碼格式）
+                boolean isTargetMatch = false;
+                
+                // 精確匹配
+                if (connAddress.equals(session.invitedExtension)) {
+                    isTargetMatch = true;
+                    debugInfo.append("    -> 精確匹配\n");
+                }
+                // 包含關係匹配
+                else if (connAddress.contains(session.invitedExtension) || session.invitedExtension.contains(connAddress)) {
+                    isTargetMatch = true;
+                    debugInfo.append("    -> 包含匹配\n");
+                }
+                // AVAYA 號碼轉換邏輯：490040 可能對應 9117
+                else if (connAddress.startsWith("49") && session.invitedExtension.startsWith("9")) {
+                    // 提取 490040 -> 0040，9117 -> 117，看是否有關聯
+                    String systemSuffix = connAddress.substring(2); // 去掉 "49"
+                    String userSuffix = session.invitedExtension.substring(1); // 去掉 "9"
+                    debugInfo.append("    -> 檢查AVAYA轉換: ").append(systemSuffix).append(" vs ").append(userSuffix).append("\n");
+                    if (systemSuffix.contains(userSuffix) || userSuffix.contains(systemSuffix)) {
+                        isTargetMatch = true;
+                        debugInfo.append("    -> AVAYA轉換匹配\n");
+                    }
+                }
+                
+                if (isTargetMatch && (conn.getState() == Connection.CONNECTED || conn.getState() == Connection.ALERTING)) {
                     targetConnected = true;
+                    debugInfo.append("✅ 找到目標分機連線: ").append(connAddress)
+                             .append(" (期望: ").append(session.invitedExtension).append(")\n");
                 }
             }
             
@@ -234,6 +279,12 @@ public class ConferenceService {
             }
             if (!targetConnected) {
                 debugInfo.append("❌ 目標分機未連線到諮詢通話\n");
+                debugInfo.append("期望分機: ").append(session.invitedExtension).append("\n");
+                debugInfo.append("諮詢通話參與者:\n");
+                for (Connection conn : consultConnections) {
+                    debugInfo.append("  - ").append(conn.getAddress().getName())
+                             .append(" (狀態: ").append(getConnectionStateName(conn.getState())).append(")\n");
+                }
                 return debugInfo.toString();
             }
             
@@ -251,10 +302,10 @@ public class ConferenceService {
                     debugInfo.append("原始通話處於 HELD 狀態，先恢復\n");
                     try {
                         cctc.unhold();
-                        Thread.sleep(1000); // 等待狀態變更
+                        Thread.sleep(1500); // 等待狀態變更 - 增加等待時間
                         debugInfo.append("✅ 原始通話已恢復\n");
                         // 發送 SSE 事件
-                        sendHoldUnholdEvent(session.hostExtension, "unhold", "會議建立時原始通話已恢復");
+                        sendHoldUnholdEvent(hostExtension, "unhold", "會議建立前恢復原始通話");
                     } catch (Exception e) {
                         debugInfo.append("⚠️ 恢復原始通話時發生錯誤: ").append(e.getMessage()).append("\n");
                     }
@@ -266,20 +317,20 @@ public class ConferenceService {
             // 執行會議建立
             debugInfo.append("\n--- 執行會議建立 ---\n");
             
+            // 確保兩個通話都是活躍狀態
+            debugInfo.append("確認通話狀態...\n");
+            
+            if (originalControlCall.getState() == Call.INVALID) {
+                return debugInfo.toString() + "\n❌ 原始通話已失效";
+            }
+            
+            if (consultControlCall.getState() == Call.INVALID) {
+                return debugInfo.toString() + "\n❌ 諮詢通話已失效";
+            }
+            
             try {
                 // 方法1：標準 AVAYA 會議方式
                 debugInfo.append("嘗試方法1: 標準 AVAYA 會議建立\n");
-                
-                // 確保兩個通話都是活躍狀態
-                debugInfo.append("確認通話狀態...\n");
-                
-                if (originalControlCall.getState() == Call.INVALID) {
-                    throw new Exception("原始通話已失效");
-                }
-                
-                if (consultControlCall.getState() == Call.INVALID) {
-                    throw new Exception("諮詢通話已失效");
-                }
                 
                 debugInfo.append("兩個通話都有效，開始建立會議\n");
                 
@@ -294,36 +345,30 @@ public class ConferenceService {
                 // 更新會議狀態
                 session.conferenceCall = originalControlCall;
                 session.isActive = true;
-                session.participants.add(session.invitedExtension);
                 
-                // 驗證會議狀態
+                // 驗證會議狀態並從實際連線中獲取參與者
                 Connection[] conferenceConnections = originalControlCall.getConnections();
                 debugInfo.append("會議建立後連線數: ").append(conferenceConnections.length).append("\n");
                 
+                // 清空舊的參與者列表，用系統實際記錄的號碼重新建立
+                session.participants.clear();
+                session.participants.add(session.hostExtension); // Host一定在
+                
                 for (Connection conn : conferenceConnections) {
-                    debugInfo.append("會議參與者: ").append(conn.getAddress().getName())
+                    String systemRecordedNumber = conn.getAddress().getName();
+                    debugInfo.append("會議參與者: ").append(systemRecordedNumber)
                              .append(" (").append(getConnectionStateName(conn.getState())).append(")\n");
+                    
+                    // 用系統實際記錄的號碼來記錄參與者（避免重複添加Host）
+                    if (!systemRecordedNumber.equals(session.hostExtension) && 
+                        !session.participants.contains(systemRecordedNumber)) {
+                        session.participants.add(systemRecordedNumber);
+                        debugInfo.append("  -> 添加參與者: ").append(systemRecordedNumber).append("\n");
+                    }
                 }
                 
                 debugInfo.append("=== 會議建立完成 ===\n");
 
-                 // *** SSE-MODIFIED ***: 會議建立後，發送 phone_event 通知前端刷新線路
-                Map<String, String> eventData = new HashMap<>();
-                eventData.put("action", "conference_established");
-                eventData.put("participants", String.join(",", session.participants));
-                eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
-                sseService.sendEvent(hostExtension, "phone_event", eventData);
-                
-                // *** 新增：通知所有參與者 ***
-                for (String participant : session.participants) {
-                    if (!participant.equals(hostExtension)) {
-                        Map<String, String> participantEventData = new HashMap<>();
-                        participantEventData.put("action", "joined_conference");
-                        participantEventData.put("host", hostExtension);
-                        participantEventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
-                        sseService.sendEvent(participant, "phone_event", participantEventData);
-                    }
-                }
 
                 return debugInfo.toString() + "\n🎉 三方會議建立成功！所有參與者已加入會議。";
                 
@@ -337,7 +382,20 @@ public class ConferenceService {
                     
                     session.conferenceCall = consultControlCall;
                     session.isActive = true;
-                    session.participants.add(session.invitedExtension);
+                    
+                    // 清空舊的參與者列表，用系統實際記錄的號碼重新建立
+                    Connection[] conferenceConnections = consultControlCall.getConnections();
+                    session.participants.clear();
+                    session.participants.add(session.hostExtension);
+                    
+                    for (Connection conn : conferenceConnections) {
+                        String systemRecordedNumber = conn.getAddress().getName();
+                        if (!systemRecordedNumber.equals(session.hostExtension) && 
+                            !session.participants.contains(systemRecordedNumber)) {
+                            session.participants.add(systemRecordedNumber);
+                            debugInfo.append("  -> 添加參與者: ").append(systemRecordedNumber).append("\n");
+                        }
+                    }
                     
                     debugInfo.append("✅ 方法2成功！\n");
                     return debugInfo.toString() + "\n🎉 三方會議建立成功（方法2）！";

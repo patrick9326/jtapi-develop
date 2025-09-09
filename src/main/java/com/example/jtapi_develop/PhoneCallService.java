@@ -35,26 +35,12 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class PhoneCallService {
     
     
-    // *** 全域CSTA事件檢測器 - 僅用於調試日誌 ***
+    // *** 簡化CSTA事件檢測器 - 僅用於日誌記錄 ***
     public void globalCSTAEventCheck(Object event, String source) {
         try {
-            String eventString = event.toString().toLowerCase();
-            String eventClass = event.getClass().getName().toLowerCase();
-            
-            // 檢測Hold事件 - 僅記錄日誌，不重複推送SSE
-            boolean isHoldEvent = eventString.contains("cstaheld") || 
-                                eventString.contains("held") ||
-                                eventClass.contains("held");
-                                
-            boolean isUnholdEvent = eventString.contains("cstaretrieved") || 
-                                  eventString.contains("retrieved") ||
-                                  eventString.contains("talking") ||
-                                  eventClass.contains("talking");
-            
-            if (isHoldEvent) {
-                System.out.println("[CSTA] 檢測到Hold事件: " + source);
-            } else if (isUnholdEvent) {
-                System.out.println("[CSTA] 檢測到Unhold事件: " + source);
+            String eventClass = event.getClass().getSimpleName();
+            if (eventClass.contains("Held") || eventClass.contains("Talking")) {
+                System.out.println("[CSTA] " + source + " - " + eventClass);
             }
         } catch (Exception e) {
             System.err.println("[CSTA檢測錯誤] " + e.getMessage());
@@ -73,39 +59,6 @@ public class PhoneCallService {
         System.out.println("🎯 [PhoneCallService] 全域實例已設置，準備自動檢測CSTA事件");
     }
     
-    // *** 靜態方法：供外部調用來觸發CSTA事件檢測 ***
-    public static void autoDetectCSTAHoldEvent() {
-        if (globalInstance != null) {
-            System.out.println("🎯🎯🎯 [靜態自動檢測] CSTAHeldEvent被觸發，推送SSE!");
-            for (String ext : globalInstance.extensionsWithListeners) {
-                globalInstance.sendUpdateEvent(ext, "HELD", "靜態自動CSTA Hold檢測");
-            }
-        }
-    }
-    
-    public static void autoDetectCSTAUnholdEvent() {
-        if (globalInstance != null) {
-            System.out.println("🎯🎯🎯 [靜態自動檢測] CSTARetrievedEvent被觸發，推送SSE!");
-            for (String ext : globalInstance.extensionsWithListeners) {
-                globalInstance.sendUpdateEvent(ext, "ACTIVE", "靜態自動CSTA Unhold檢測");
-            }
-        }
-    }
-    
-    // *** 手動觸發CSTA事件檢測（用於API調用）***
-    public void triggerCSTAHoldCheck() {
-        System.out.println("🎯 [手動觸發] CSTA Hold事件檢測");
-        for (String ext : extensionsWithListeners) {
-            sendUpdateEvent(ext, "HELD", "手動CSTA Hold檢測");
-        }
-    }
-    
-    public void triggerCSTAUnholdCheck() {
-        System.out.println("🎯 [手動觸發] CSTA Unhold事件檢測"); 
-        for (String ext : extensionsWithListeners) {
-            sendUpdateEvent(ext, "ACTIVE", "手動CSTA Unhold檢測");
-        }
-    }
     
     // *** UUI-MODIFIED ***: 注入新的 UuiService
     @Autowired
@@ -213,44 +166,13 @@ public class PhoneCallService {
                     }
                     
                     private void checkForCSTAEvents(ProviderEvent event, String eventType) {
-                        // 呼叫全域CSTA檢測器
-                        globalCSTAEventCheck(event, "ProviderListener-" + eventType);
+                        // 簡化CSTA檢測
+                        globalCSTAEventCheck(event, "Provider-" + eventType);
                     }
                 };
                 
                 conn.provider.addProviderListener(providerListener);
                 
-                // *** 嘗試捕獲TSEventHandler級別的CSTA事件 ***
-                try {
-                    if (conn.provider instanceof com.avaya.jtapi.tsapi.TSProvider) {
-                        com.avaya.jtapi.tsapi.TSProvider tsProvider = (com.avaya.jtapi.tsapi.TSProvider) conn.provider;
-                        System.out.println("[TSAPI_SETUP] 正在設置TSProvider事件捕獲");
-                        
-                        // 創建一個通用的事件監聽器
-                        Object eventListener = new Object() {
-                            public void handleEvent(Object event) {
-                                System.out.println("[TSAPI_EVENT] 收到TSProvider事件: " + event);
-                                if (event.toString().contains("CSTAHeldEvent")) {
-                                    System.out.println("🔥🔥🔥 [TSAPI_HOLD] TSProvider捕獲到Hold事件!");
-                                    // 推送SSE給所有分機
-                                    for (String ext : extensionsWithListeners) {
-                                        sendUpdateEvent(ext, "HELD", "TSProvider Hold檢測");
-                                    }
-                                } else if (event.toString().contains("CSTARetrievedEvent")) {
-                                    System.out.println("🔥🔥🔥 [TSAPI_UNHOLD] TSProvider捕獲到Unhold事件!");
-                                    // 推送SSE給所有分機
-                                    for (String ext : extensionsWithListeners) {
-                                        sendUpdateEvent(ext, "ACTIVE", "TSProvider Unhold檢測");
-                                    }
-                                }
-                            }
-                        };
-                        
-                        System.out.println("[TSAPI_SETUP] ✅ TSProvider事件監聽器設置完成");
-                    }
-                } catch (Exception e) {
-                    System.out.println("[TSAPI_SETUP] TSProvider事件監聽器設置失敗: " + e.getMessage());
-                }
                 
                 // 等待最多 30 秒
                 synchronized (lock) {
@@ -956,8 +878,8 @@ public class PhoneCallService {
                         // 簡化事件檢測 - 減少重複處理和日誌輸出
                         System.out.println("[EVENT] 分機 " + extension + " 事件: " + eventClassName);
                         
-                        // *** 呼叫全域CSTA檢測器 ***
-                        globalCSTAEventCheck(event, "CallObserver-" + extension);
+                        // CSTA事件檢測
+                        globalCSTAEventCheck(event, "Call-" + extension);
                         
                         // 響鈴事件 - 支援多種事件類型
                         if (event instanceof TermConnRingingEv || eventClassName.contains("TermConnCreated") || eventClassName.contains("Ringing")) {
