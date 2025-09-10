@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.HashMap;
+import javax.telephony.Address;
+import javax.telephony.callcontrol.CallControlCall;
+import java.lang.reflect.Method;
 
 @Service
 public class MultiLineService {
@@ -165,13 +168,18 @@ public class MultiLineService {
                                 CallLine newLine = new CallLine(lineId, incomingCall, remoteParty, true);
                                 session.lines.add(newLine);
                                 
+                                // *** 修復：先Hold其他線路，再接聽 ***
+                                // 如果有其他活躍線路，先Hold它們
+                                try {
+                                    holdOtherActiveLines(session, lineId);
+                                } catch (Exception holdEx) {
+                                    System.err.println("[MULTILINE] 接聽前Hold失敗，繼續接聽: " + holdEx.getMessage());
+                                }
+                                
                                 // 接聽電話
                                 if (termConn instanceof CallControlTerminalConnection) {
                                     ((CallControlTerminalConnection) termConn).answer();
                                 }
-                                
-                                // 如果有其他活躍線路，先Hold它們
-                                holdOtherActiveLines(session, lineId);
                                 
                                 newLine.state = LineState.ACTIVE;
                                 session.activeLineId = lineId;
@@ -790,32 +798,61 @@ public class MultiLineService {
      * Hold指定線路
      */
     private void holdLine(MultiLineSession session, CallLine line) throws Exception {
-        if (line.call != null && line.state == LineState.ACTIVE) {
-            Connection[] connections = line.call.getConnections();
-            for (Connection connection : connections) {
-                if (connection.getAddress().getName().equals(session.extension)) {
-                    TerminalConnection[] termConns = connection.getTerminalConnections();
-                    for (TerminalConnection termConn : termConns) {
-                        if (termConn instanceof CallControlTerminalConnection) {
-                            CallControlTerminalConnection ccTermConn = (CallControlTerminalConnection) termConn;
-                            if (ccTermConn.getCallControlState() == CallControlTerminalConnection.TALKING) {
+        System.out.println("[MULTILINE] holdLine 開始檢查線路 " + line.lineId + " (業務狀態: " + line.state + ")");
+        
+        // 首先檢查業務邏輯狀態
+        if (line.call == null) {
+            System.out.println("[MULTILINE] ⚠️ 線路 " + line.lineId + " 沒有Call物件，跳過Hold");
+            return;
+        }
+        
+        if (line.state != LineState.ACTIVE) {
+            System.out.println("[MULTILINE] ⚠️ 線路 " + line.lineId + " 不是ACTIVE狀態 (" + line.state + ")，跳過Hold");
+            return;
+        }
+        
+        Connection[] connections = line.call.getConnections();
+        boolean holdSuccess = false;
+        
+        for (Connection connection : connections) {
+            if (connection.getAddress().getName().equals(session.extension)) {
+                TerminalConnection[] termConns = connection.getTerminalConnections();
+                for (TerminalConnection termConn : termConns) {
+                    if (termConn instanceof CallControlTerminalConnection) {
+                        CallControlTerminalConnection ccTermConn = (CallControlTerminalConnection) termConn;
+                        int state = ccTermConn.getCallControlState();
+                        System.out.println("[MULTILINE] Hold檢查 線路 " + line.lineId + " JTAPI狀態: " + getStateDescription(state));
+                        
+                        // *** 更嚴格的狀態檢查 - 只對真正通話中的線路執行Hold ***
+                        if (state == CallControlTerminalConnection.TALKING) {
+                            try {
+                                System.out.println("[MULTILINE] 執行Hold操作 線路 " + line.lineId);
                                 ccTermConn.hold();
                                 line.state = LineState.HELD;
                                 if (line.lineId.equals(session.activeLineId)) {
                                     session.activeLineId = null;
                                 }
-                                System.out.println("[MULTILINE] 線路 " + line.lineId + " 已Hold");
+                                System.out.println("[MULTILINE] ✅ 線路 " + line.lineId + " 已成功Hold");
                                 
-                                // *** 重要修復 ***: 發送 SSE 事件
+                                // 發送 SSE 事件
                                 sendHoldUnholdEvent(session.extension, "hold", "線路 " + line.lineId + " 已保持");
-                                System.out.println("[MULTILINE_SSE] 已發送 Hold SSE 事件到分機 " + session.extension);
+                                holdSuccess = true;
                                 return;
+                            } catch (Exception holdEx) {
+                                System.err.println("[MULTILINE] ❌ Hold操作失敗 線路 " + line.lineId + ": " + holdEx.getMessage());
+                                throw holdEx; // 重新拋出異常讓上層處理
                             }
+                        } else {
+                            System.out.println("[MULTILINE] ℹ️ 線路 " + line.lineId + " 狀態為 " + getStateDescription(state) + "，不需要Hold");
                         }
                     }
-                    break;
                 }
+                break;
             }
+        }
+        
+        if (!holdSuccess) {
+            System.out.println("[MULTILINE] ⚠️ 線路 " + line.lineId + " 沒有找到可Hold的連接");
         }
     }
     
@@ -823,58 +860,107 @@ public class MultiLineService {
      * Hold除了指定線路外的所有活躍線路
      */
     private void holdOtherActiveLines(MultiLineSession session, String exceptLineId) {
+        System.out.println("[MULTILINE] 檢查是否需要Hold其他線路，除外線路: " + exceptLineId);
+        
+        // 先統計需要Hold的線路數量
+        int activeLinesToHold = 0;
         for (CallLine line : session.lines) {
             if (!line.lineId.equals(exceptLineId) && line.state == LineState.ACTIVE) {
+                activeLinesToHold++;
+            }
+        }
+        
+        if (activeLinesToHold == 0) {
+            System.out.println("[MULTILINE] ✅ 沒有其他活躍線路需要Hold，跳過Hold操作");
+            return;
+        }
+        
+        System.out.println("[MULTILINE] 發現 " + activeLinesToHold + " 個活躍線路需要Hold");
+        
+        for (CallLine line : session.lines) {
+            if (!line.lineId.equals(exceptLineId) && line.state == LineState.ACTIVE) {
+                System.out.println("[MULTILINE] 嘗試Hold線路: " + line.lineId + " (狀態: " + line.state + ")");
                 try {
                     holdLine(session, line);
+                    System.out.println("[MULTILINE] ✅ 成功Hold線路: " + line.lineId);
                 } catch (Exception e) {
-                    System.err.println("[MULTILINE] Hold線路 " + line.lineId + " 失敗: " + e.getMessage());
+                    System.err.println("[MULTILINE] ⚠️ Hold線路 " + line.lineId + " 失敗，但不阻止接聽: " + e.getMessage());
+                    // 不重新拋出異常，避免阻止接聽流程
                 }
             }
+        }
+        
+        System.out.println("[MULTILINE] holdOtherActiveLines 處理完成");
+    }
+    
+    /**
+     * 獲取 CallControlTerminalConnection 狀態的描述
+     */
+    private String getStateDescription(int state) {
+        switch (state) {
+            case CallControlTerminalConnection.IDLE: return "IDLE";
+            case CallControlTerminalConnection.RINGING: return "RINGING";
+            case CallControlTerminalConnection.TALKING: return "TALKING";
+            case CallControlTerminalConnection.HELD: return "HELD";
+            case CallControlTerminalConnection.BRIDGED: return "BRIDGED";
+            case CallControlTerminalConnection.DROPPED: return "DROPPED";
+            case CallControlTerminalConnection.UNKNOWN: return "UNKNOWN";
+            case CallControlTerminalConnection.INUSE: return "INUSE";
+            default: return "STATE_" + state;
         }
     }
     
     /**
-     * 找到通話中的對方號碼
-     * 修正版本：使用CallControlCall接口的標準方法直接獲取主叫和被叫號碼
+     * 根據通話對象和本地分機號，找到遠端分機號
+     * *** 最終偵測版 V12 - 使用 Java 反射機制列出 OriginalCallInfo 的所有可用方法 ***
      */
     private String findRemoteParty(Call call, String localExtension) {
+        String fallbackNumber = "未知(分析中)"; // 設定一個備用號碼
+
         try {
-            System.out.println("[MULTILINE] 🔍 尋找遠端號碼，本地分機: " + localExtension);
-            
-            // 將Call轉換為CallControlCall以使用getCallingAddress和getCalledAddress方法
+            if (call == null) { return "未知(Call為空)"; }
+
+            // --- 優先邏輯：使用反射來探索 OriginalCallInfo ---
+            if (call instanceof com.avaya.jtapi.tsapi.LucentCall) {
+                com.avaya.jtapi.tsapi.LucentCall lucentCall = (com.avaya.jtapi.tsapi.LucentCall) call;
+                try {
+                    com.avaya.jtapi.tsapi.OriginalCallInfo originalCallInfo = lucentCall.getOriginalCallInfo();
+                    
+                    if (originalCallInfo != null) {
+                        System.out.println("========== [findRemoteParty V12 - REFLECTION START] ==========");
+                        System.out.println("成功獲取 OriginalCallInfo 物件，開始分析其可用方法...");
+                        
+                        // *** 關鍵：使用 Java 反射來獲取所有公開方法 ***
+                        Class<?> originalCallInfoClass = originalCallInfo.getClass();
+                        java.lang.reflect.Method[] methods = originalCallInfoClass.getMethods();
+                        
+                        System.out.println("--- OriginalCallInfo 物件上所有可用的 Public 方法列表 ---");
+                        for (java.lang.reflect.Method method : methods) {
+                            System.out.println("  -> " + method.getName());
+                        }
+                        System.out.println("---------------------------------------------------------");
+                        System.out.println("請從以上列表中，找出看起來像獲取主叫號碼的方法 (例如 getCallingDevice, getANI, 等)。");
+                        System.out.println("========== [findRemoteParty V12 - REFLECTION END] ==========");
+                    }
+                } catch (Exception e) {
+                    System.out.println("[findRemoteParty V12] 探索 OriginalCallInfo 失敗: " + e.getMessage());
+                }
+            }
+
+            // --- 標準備援邏輯：先用一個臨時的號碼撐住，以便我們分析日誌 ---
             if (call instanceof CallControlCall) {
                 CallControlCall controlCall = (CallControlCall) call;
-                
-                String callingNumber = controlCall.getCallingAddress().getName();
-                String calledNumber = controlCall.getCalledAddress().getName();
-                
-                System.out.println("[MULTILINE] 📞 主叫號碼: " + callingNumber);
-                System.out.println("[MULTILINE] 📞 被叫號碼: " + calledNumber);
-                
-                String remotePartyNumber;
-                
-                if (callingNumber.equals(localExtension)) {
-                    // 如果主叫方是自己，那麼對方就是被叫方（外播電話）
-                    remotePartyNumber = calledNumber;
-                    System.out.println("[MULTILINE] 📱 外播電話，對方號碼: " + remotePartyNumber);
-                } else {
-                    // 否則對方就是主叫方（來電）
-                    remotePartyNumber = callingNumber;
-                    System.out.println("[MULTILINE] 📞 來電，對方號碼: " + remotePartyNumber);
+                Address callingAddress = controlCall.getCallingAddress();
+                if (callingAddress != null) {
+                    fallbackNumber = callingAddress.getName();
                 }
-                
-                System.out.println("[MULTILINE] 🎯 最終結果: " + remotePartyNumber);
-                return remotePartyNumber;
-            } else {
-                System.out.println("[MULTILINE] ⚠️ Call不是CallControlCall類型，無法獲取主叫被叫資訊");
-                return "未知";
             }
             
+            return fallbackNumber;
+
         } catch (Exception e) {
-            System.err.println("[MULTILINE] ❌ 尋找遠端號碼失敗: " + e.getMessage());
-            e.printStackTrace();
-            return "未知";
+            System.err.println("[findRemoteParty V12] 發生嚴重錯誤: " + e.getMessage());
+            return "查詢錯誤";
         }
     }
     

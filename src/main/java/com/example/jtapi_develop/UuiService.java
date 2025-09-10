@@ -4,6 +4,7 @@
 package com.example.jtapi_develop;
 
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import javax.telephony.Call;
 import javax.telephony.events.CallEv;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,6 +14,9 @@ import java.lang.reflect.Method;
 
 @Service
 public class UuiService {
+
+    @Autowired
+    private SseService sseService;
 
     /**
      * 儲存 UUI 資料的內部類 (包含 Key-Value 解析功能)
@@ -150,12 +154,18 @@ public class UuiService {
                     
                     uuiStore.put(extension, finalData);
                     System.out.println("[UUI_SERVICE] ✅ 合併UUI和來電者資訊完成");
+                    
+                    // *** 修復：發送 UUI SSE 事件到前端 ***
+                    sendUuiEventToFrontend(extension, finalData);
                     return;
                 } else {
                     // 沒有UUI，只有來電者資訊
                     finalData = callerInfoData;
                     uuiStore.put(extension, finalData);
                     System.out.println("[UUI_SERVICE] ✅ 只有來電者資訊，已儲存");
+                    
+                    // *** 修復：發送來電者資訊 SSE 事件到前端 ***
+                    sendUuiEventToFrontend(extension, finalData);
                     return;
                 }
             }
@@ -163,6 +173,9 @@ public class UuiService {
             // 如果有UUI但沒有來電者資訊
             if (foundUui) {
                 System.out.println("[UUI_SERVICE] ✅ 只有UUI資料，沒有來電者資訊");
+                
+                // *** 修復：發送 UUI SSE 事件到前端 ***
+                sendUuiEventToFrontend(extension, finalData);
                 return;
             }
 
@@ -706,5 +719,33 @@ public class UuiService {
                                  + Character.digit(s.charAt(i + 1), 16));
         }
         return data;
+    }
+    
+    /**
+     * *** 修復方法：發送 UUI 數據到前端 ***
+     * 當 UUI 數據解析完成後，主動推送到前端
+     */
+    private void sendUuiEventToFrontend(String extension, UuiData uuiData) {
+        try {
+            if (sseService != null && uuiData != null) {
+                Map<String, Object> eventData = new HashMap<>();
+                eventData.put("action", "uui_received");
+                eventData.put("extension", extension);
+                eventData.put("rawData", uuiData.rawData);
+                eventData.put("callerName", uuiData.callerName);
+                eventData.put("callerNumber", uuiData.callerNumber);
+                eventData.put("calledNumber", uuiData.calledNumber);
+                eventData.put("parsedFields", uuiData.parsedFields);
+                eventData.put("timestamp", System.currentTimeMillis());
+                
+                sseService.sendEvent(extension, "uui_event", eventData);
+                System.out.println("[UUI_SERVICE] ✅ 已發送 UUI SSE 事件到前端，分機: " + extension);
+            } else {
+                System.err.println("[UUI_SERVICE] ❌ 無法發送 UUI 事件：SSE服務為空或UUI數據為空");
+            }
+        } catch (Exception e) {
+            System.err.println("[UUI_SERVICE] ❌ 發送 UUI SSE 事件失敗: " + e.getMessage());
+            e.printStackTrace();
+        }
     }
 }

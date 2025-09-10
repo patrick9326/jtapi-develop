@@ -2372,6 +2372,13 @@ public class AgentService {
                         logToMemory("[AGENT] ✓ Manual-in 模式：通話結束後自動轉為 ACW 狀態成功");
                         agentStatus.status = "ACW";
                         agentStatus.callHandlingMode = "ACW";
+                        
+                        // *** 修復：發送 SSE 事件通知前端 ACW 狀態變更 ***
+                        Map<String, String> eventData = new HashMap<>();
+                        eventData.put("action", "set_mode");
+                        eventData.put("mode", "ACW");
+                        sseService.sendEvent(extension, "agent_event", eventData);
+                        logToMemory("[AGENT] ✓ 已發送 ACW 狀態 SSE 事件到前端");
                     } else {
                         logToMemory("[AGENT] ✗ Manual-in 模式：通話結束後自動轉為 ACW 狀態失敗");
                     }
@@ -2444,6 +2451,13 @@ public class AgentService {
                             logToMemory("[AGENT] ✓ Manual-in 模式：通話結束後自動轉為等待狀態成功");
                             agentStatus.status = "AUX";
                             agentStatus.callHandlingMode = "AUX";
+                            
+                            // *** 修復：發送 SSE 事件通知前端 AUX 狀態變更 ***
+                            Map<String, String> eventData = new HashMap<>();
+                            eventData.put("action", "set_mode");
+                            eventData.put("mode", "AUX");
+                            sseService.sendEvent(extension, "agent_event", eventData);
+                            logToMemory("[AGENT] ✓ 已發送 AUX 狀態 SSE 事件到前端");
                         } else {
                             logToMemory("[AGENT] ✗ Manual-in 模式：通話結束後自動轉為等待狀態失敗");
                         }
@@ -2511,6 +2525,19 @@ public class AgentService {
                         boolean success = setAgentWorkModeViaAPI(extension, "AUX");
                         if (success) {
                             logToMemory("[AGENT] ✓ Manual-in 模式：通話結束後自動轉換到 AUX 成功");
+                            
+                            // 更新本地狀態
+                            if (agentStatus != null) {
+                                agentStatus.status = "AUX";
+                                agentStatus.callHandlingMode = "AUX";
+                            }
+                            
+                            // *** 修復：發送 SSE 事件通知前端 AUX 狀態變更 ***
+                            Map<String, String> eventData = new HashMap<>();
+                            eventData.put("action", "set_mode");
+                            eventData.put("mode", "AUX");
+                            sseService.sendEvent(extension, "agent_event", eventData);
+                            logToMemory("[AGENT] ✓ 已發送 AUX 狀態 SSE 事件到前端");
                         } else {
                             logToMemory("[AGENT] ✗ Manual-in 模式：通話結束後自動轉換到 AUX 失敗");
                         }

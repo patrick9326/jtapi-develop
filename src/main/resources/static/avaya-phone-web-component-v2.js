@@ -714,6 +714,11 @@ class AvayaPhoneComponent extends HTMLElement {
         try {
             const response = await fetch(`/api/unified-phone/answer?ext=${this.currentExtension}`, { method: 'POST' });
             const result = await response.text();
+            
+            // 接聽成功後，延遲獲取UUI資料
+            setTimeout(() => {
+                this.fetchAndDisplayUuiData(this.currentExtension);
+            }, 1500);
         } catch (error) {
             alert('接聽失敗: ' + error.message);
         }
@@ -2125,12 +2130,14 @@ class AvayaPhoneComponent extends HTMLElement {
             
             // 3. 接著，只針對特定事件執行額外操作 (例如 UUI 彈窗)
             console.log('[UUI] 檢查事件類型:', eventData.eventType);
-            if (eventData.eventType === 'RINGING') {
-                // 如果是響鈴事件，延遲1秒後獲取 UUI 資料
+            if (eventData.eventType === 'RINGING' || eventData.eventType === 'CONNECTED' || 
+                eventData.eventType === 'ESTABLISHED' || eventData.eventType === 'ACTIVE') {
+                // 如果是響鈴、接通或活躍事件，延遲1秒後獲取 UUI 資料
                 setTimeout(() => {
                     this.fetchAndDisplayUuiData(this.currentExtension);
                 }, 1000);
-            } else if (eventData.eventType === 'DROPPED') {
+            } else if (eventData.eventType === 'DROPPED' || eventData.eventType === 'DISCONNECTED' || 
+                       eventData.eventType === 'CONNECTION_CLEARED') {
                 // 如果是掛斷事件，隱藏 UUI 彈窗並更新 Agent 狀態
                 this.hideUuiPopup();
                 this.updateAgentStatusDisplay();

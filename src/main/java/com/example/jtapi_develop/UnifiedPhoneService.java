@@ -3,6 +3,8 @@ package com.example.jtapi_develop;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import javax.telephony.*;
 import javax.telephony.callcontrol.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,6 +15,9 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.HashMap;
+import javax.telephony.Address;
+import javax.telephony.callcontrol.CallControlCall;
+import java.lang.reflect.Method;
 
 /**
  * 統一話機服務 - 模擬真實IP話機的所有功能
@@ -20,6 +25,8 @@ import java.util.HashMap;
  */
 @Service
 public class UnifiedPhoneService {
+    
+    private static final Logger logger = LoggerFactory.getLogger(UnifiedPhoneService.class);
     
     @Autowired
     private PhoneCallService phoneCallService;
@@ -175,8 +182,8 @@ public class UnifiedPhoneService {
                 return "沒有來電可接聽";
             }
             
-            // Hold其他活躍線路
-            holdOtherLines(phone, ringingLine.lineId);
+            // 只Hold當前TALKING的線路，不影響已經HELD的線路
+            holdActiveTalkingLines(phone, ringingLine.lineId);
             
             // 接聽
             answerLine(extension, ringingLine);
@@ -1865,6 +1872,23 @@ public class UnifiedPhoneService {
         }
     }
     
+    /**
+     * 只Hold正在通話的線路，不影響已經被Hold的線路
+     */
+    private void holdActiveTalkingLines(PhoneState phone, String exceptLineId) {
+        for (PhoneLine line : phone.lines) {
+            if (!line.lineId.equals(exceptLineId) && line.state == LineState.TALKING) {
+                try {
+                    holdLine(phone.extension, line);
+                    line.state = LineState.HELD;
+                } catch (Exception e) {
+                    // 忽略錯誤，但記錄日誌
+                    logger.warn("Hold線路失敗: " + e.getMessage());
+                }
+            }
+        }
+    }
+    
     private void answerLine(String extension, PhoneLine line) throws Exception {
         // 實現接聽邏輯
         phoneCallService.answerCall(extension);
@@ -2104,45 +2128,55 @@ public class UnifiedPhoneService {
 
     /**
      * 根據通話對象和本地分機號，找到遠端分機號
-     * 修正版本：使用CallControlCall接口的標準方法直接獲取主叫和被叫號碼
+     * *** 最終偵測版 V12 - 使用 Java 反射機制列出 OriginalCallInfo 的所有可用方法 ***
      */
     private String findRemoteParty(Call call, String localExtension) {
+        String fallbackNumber = "未知(分析中)"; // 設定一個備用號碼
+
         try {
-            System.out.println("[UNIFIED_PHONE] 🔍 尋找遠端號碼，本地分機: " + localExtension);
-            
-            // 將Call轉換為CallControlCall以使用getCallingAddress和getCalledAddress方法
+            if (call == null) { return "未知(Call為空)"; }
+
+            // --- 優先邏輯：使用反射來探索 OriginalCallInfo ---
+            if (call instanceof com.avaya.jtapi.tsapi.LucentCall) {
+                com.avaya.jtapi.tsapi.LucentCall lucentCall = (com.avaya.jtapi.tsapi.LucentCall) call;
+                try {
+                    com.avaya.jtapi.tsapi.OriginalCallInfo originalCallInfo = lucentCall.getOriginalCallInfo();
+                    
+                    if (originalCallInfo != null) {
+                        System.out.println("========== [findRemoteParty V12 - REFLECTION START] ==========");
+                        System.out.println("成功獲取 OriginalCallInfo 物件，開始分析其可用方法...");
+                        
+                        // *** 關鍵：使用 Java 反射來獲取所有公開方法 ***
+                        Class<?> originalCallInfoClass = originalCallInfo.getClass();
+                        java.lang.reflect.Method[] methods = originalCallInfoClass.getMethods();
+                        
+                        System.out.println("--- OriginalCallInfo 物件上所有可用的 Public 方法列表 ---");
+                        for (java.lang.reflect.Method method : methods) {
+                            System.out.println("  -> " + method.getName());
+                        }
+                        System.out.println("---------------------------------------------------------");
+                        System.out.println("請從以上列表中，找出看起來像獲取主叫號碼的方法 (例如 getCallingDevice, getANI, 等)。");
+                        System.out.println("========== [findRemoteParty V12 - REFLECTION END] ==========");
+                    }
+                } catch (Exception e) {
+                    System.out.println("[findRemoteParty V12] 探索 OriginalCallInfo 失敗: " + e.getMessage());
+                }
+            }
+
+            // --- 標準備援邏輯：先用一個臨時的號碼撐住，以便我們分析日誌 ---
             if (call instanceof CallControlCall) {
                 CallControlCall controlCall = (CallControlCall) call;
-                
-                String callingNumber = controlCall.getCallingAddress().getName();
-                String calledNumber = controlCall.getCalledAddress().getName();
-                
-                System.out.println("[UNIFIED_PHONE] 📞 主叫號碼: " + callingNumber);
-                System.out.println("[UNIFIED_PHONE] 📞 被叫號碼: " + calledNumber);
-                
-                String remotePartyNumber;
-                
-                if (callingNumber.equals(localExtension)) {
-                    // 如果主叫方是自己，那麼對方就是被叫方（外播電話）
-                    remotePartyNumber = calledNumber;
-                    System.out.println("[UNIFIED_PHONE] 📱 外播電話，對方號碼: " + remotePartyNumber);
-                } else {
-                    // 否則對方就是主叫方（來電）
-                    remotePartyNumber = callingNumber;
-                    System.out.println("[UNIFIED_PHONE] 📞 來電，對方號碼: " + remotePartyNumber);
+                Address callingAddress = controlCall.getCallingAddress();
+                if (callingAddress != null) {
+                    fallbackNumber = callingAddress.getName();
                 }
-                
-                System.out.println("[UNIFIED_PHONE] 🎯 最終結果: " + remotePartyNumber);
-                return remotePartyNumber;
-            } else {
-                System.out.println("[UNIFIED_PHONE] ⚠️ Call不是CallControlCall類型，無法獲取主叫被叫資訊");
-                return "未知";
             }
             
+            return fallbackNumber;
+
         } catch (Exception e) {
-            System.out.println("[UNIFIED_PHONE] ❌ 尋找遠端號碼失敗: " + e.getMessage());
-            e.printStackTrace();
-            return "未知";
+            System.err.println("[findRemoteParty V12] 發生嚴重錯誤: " + e.getMessage());
+            return "查詢錯誤";
         }
     }
     
