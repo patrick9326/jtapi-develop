@@ -947,12 +947,29 @@ public class MultiLineService {
                 }
             }
 
-            // --- 標準備援邏輯：先用一個臨時的號碼撐住，以便我們分析日誌 ---
+            // --- 標準備援邏輯：正確判斷撥出/來電並返回對方號碼 ---
             if (call instanceof CallControlCall) {
                 CallControlCall controlCall = (CallControlCall) call;
                 Address callingAddress = controlCall.getCallingAddress();
-                if (callingAddress != null) {
+                Address calledAddress = controlCall.getCalledAddress();
+
+                if (callingAddress != null && calledAddress != null) {
+                    String callingNumber = callingAddress.getName();
+                    String calledNumber = calledAddress.getName();
+
+                    // 如果主叫號碼是本地分機，說明這是撥出電話，應該顯示被叫號碼
+                    if (callingNumber != null && callingNumber.equals(localExtension)) {
+                        fallbackNumber = calledNumber != null ? calledNumber : "未知被叫方";
+                        System.out.println("[findRemoteParty V12] 撥出電話，對方: " + fallbackNumber);
+                    } else {
+                        // 否則這是來電，顯示主叫號碼
+                        fallbackNumber = callingNumber != null ? callingNumber : "未知主叫方";
+                        System.out.println("[findRemoteParty V12] 來電，對方: " + fallbackNumber);
+                    }
+                } else if (callingAddress != null) {
+                    // 只有主叫地址可用時，使用它作為備援
                     fallbackNumber = callingAddress.getName();
+                    System.out.println("[findRemoteParty V12] 僅主叫地址可用: " + fallbackNumber);
                 }
             }
             

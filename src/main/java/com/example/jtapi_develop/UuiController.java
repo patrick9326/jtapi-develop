@@ -32,6 +32,7 @@ public class UuiController {
             response.put("callerName", uuiData.callerName);
             response.put("callerNumber", uuiData.callerNumber);
             response.put("calledNumber", uuiData.calledNumber);
+            response.put("callId", uuiData.callId);
             response.put("timestamp", uuiData.timestamp);
         } else {
             response.put("status", "not_found");
@@ -46,8 +47,8 @@ public class UuiController {
      */
     @PostMapping("/test")
     public Map<String, Object> testUuiData(@RequestParam String extension) {
-        // 創建測試用的 UUI 資料 (模擬來電的客戶資訊)
-        String testData = "id=CUST12345;queue=SALES;lang=ZH-TW;ivr_path=/main/sales/vip;ticket_id=TKT789";
+        // 創建測試用的 UUI 資料 (模擬來電的客戶資訊，包含姓名欄位)
+        String testData = "id=CUST12345;name=張三;queue=SALES;lang=ZH-TW;ivr_path=/main/sales/vip;ticket_id=TKT789";
         
         // 將測試資料轉為HEX格式 (模擬真實的UUI資料傳輸)
         StringBuilder hexString = new StringBuilder();

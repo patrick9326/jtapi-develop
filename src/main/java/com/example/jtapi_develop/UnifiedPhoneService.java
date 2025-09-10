@@ -1517,125 +1517,74 @@ public class UnifiedPhoneService {
     /**
      * 檢測並導入現有的通話（重要！）- 增強版，支援即時同步
      */
+    /**
+     * 檢測並導入現有的通話（重要！）
+     * *** 最終修正版 V12 - 修正了多線狀態同步的核心邏輯 ***
+     */
     private void detectAndImportExistingCalls(String extension, PhoneState phone) {
         try {
             var conn = phoneCallService.getExtensionConnection(extension);
             if (conn == null) return;
-            
+
             var extensionConn = (PhoneCallService.ExtensionConnection) conn;
             if (extensionConn.terminal == null) return;
-            
+
             TerminalConnection[] termConnections = extensionConn.terminal.getTerminalConnections();
             if (termConnections == null) return;
             
-            // 清理已斷開的線路
-            cleanupDisconnectedLines(phone);
-            
-            // 收集當前實際的通話
-            java.util.Set<String> currentCallIds = new java.util.HashSet<>();
-            final boolean[] hasStateChange = {false}; // 追蹤是否有狀態變化（使用數組以支持lambda修改）
-            
+            // 創建一個集合，用於追蹤當前所有活躍的 Call 物件
+            java.util.Set<Call> activeCallsOnServer = new java.util.HashSet<>();
+
+            // 第一輪遍歷：更新現有線路，並收集所有活躍的 Call
             for (TerminalConnection termConn : termConnections) {
                 if (termConn.getState() == TerminalConnection.DROPPED) {
                     continue; // 跳過已斷開的連線
                 }
                 
-                Call existingCall = termConn.getConnection().getCall();
-                String remoteParty = findRemoteParty(existingCall, extension);
-                
-                // 使用更可靠的通話標識：對方號碼+通話狀態
-                String callId = remoteParty + "_" + termConn.getState();
-                currentCallIds.add(callId);
-                
-                // 檢查是否已經存在相同對方的通話（不管狀態）
+                Call currentCall = termConn.getConnection().getCall();
+                if (currentCall == null) continue;
+
+                activeCallsOnServer.add(currentCall);
+
+                // *** 核心邏輯修正：用 Call 物件來尋找匹配的線路 ***
                 PhoneLine existingLine = phone.lines.stream()
-                    .filter(line -> line.remoteParty.equals(remoteParty))
+                    .filter(line -> currentCall.equals(line.call))
                     .findFirst()
                     .orElse(null);
-                
+
+                LineState actualState = mapTerminalConnectionToLineState(termConn);
+
                 if (existingLine != null) {
-                    // 更新現有線路的狀態（只在JTAPI狀態與本地狀態不一致時）
-                    LineState actualState = mapTerminalConnectionToLineState(termConn);
-                    if (actualState != existingLine.state) {
-                        System.out.println("[UNIFIED_PHONE] 更新線路狀態: " + existingLine.lineId + 
-                                         " 從 " + existingLine.state + " 到 " + actualState + 
-                                         " (對方: " + remoteParty + ")");
-                        
-                        LineState oldState = existingLine.state;
+                    // 如果找到了匹配的線路，只更新其狀態
+                    if (existingLine.state != actualState) {
+                        System.out.println("[UNIFIED_PHONE V12] 狀態更新: 線路 " + existingLine.lineId + 
+                                         " 從 " + existingLine.state + " -> " + actualState);
                         existingLine.state = actualState;
-                        hasStateChange[0] = true; // 標記有狀態變化
-                        
-                        // 更新活躍線路
-                        if (actualState == LineState.TALKING && phone.activeLine == null) {
-                            phone.activeLine = existingLine.lineId;
-                        } else if (actualState == LineState.HELD && existingLine.lineId.equals(phone.activeLine)) {
-                            phone.activeLine = null;
-                        }
-                        
-                        // *** 只在重要狀態變化時推送SSE事件 ***
-                        if (shouldNotifyStateChange(oldState, actualState)) {
-                            String actionType = getActionTypeFromStateChange(oldState, actualState);
-                            String message = "線路 " + existingLine.lineId + " 狀態: " + getLineStateDisplay(oldState) + " → " + getLineStateDisplay(actualState);
-                            sendPhoneStateChangeEvent(extension, actionType, message);
-                        }
                     }
                 } else {
-                    // 新的通話，創建新線路 - 使用穩定的線路ID
-                    String lineId = generateStableLineId(extension, remoteParty, phone);
-                    boolean isIncoming = determineCallDirection(existingCall, extension);
-                    LineState lineState = mapTerminalConnectionToLineState(termConn);
-                    
-                    if (lineState != LineState.IDLE && lineState != LineState.DISCONNECTED) {
-                        PhoneLine importedLine = new PhoneLine(lineId, existingCall, remoteParty, isIncoming);
-                        importedLine.state = lineState;
-                        phone.lines.add(importedLine);
-                        hasStateChange[0] = true; // 標記有新線路
-                        
-                        // 設定活躍線路
-                        if (lineState == LineState.TALKING && phone.activeLine == null) {
-                            phone.activeLine = lineId;
-                        }
-                        
-                        System.out.println("[UNIFIED_PHONE] 導入新通話: " + lineId + 
-                                         " 狀態: " + lineState + " 對方: " + remoteParty + 
-                                         " 方向: " + (isIncoming ? "來電" : "撥出"));
-                        
-                        // *** 只在重要新線路時推送SSE事件 ***
-                        if (lineState == LineState.RINGING || lineState == LineState.TALKING) {
-                            String actionType = getActionTypeFromLineState(lineState);
-                            String message = "新線路 " + lineId + ": " + (isIncoming ? "來電" : "撥出") + " - " + remoteParty;
-                            sendPhoneStateChangeEvent(extension, actionType, message);
-                        }
-                    }
+                    // 如果沒找到，這就是一個全新的通話，創建新線路
+                    String remoteParty = findRemoteParty(currentCall, extension);
+                    boolean isIncoming = determineCallDirection(currentCall, extension);
+                    String lineId = phone.generateLineId();
+
+                    PhoneLine importedLine = new PhoneLine(lineId, currentCall, remoteParty, isIncoming);
+                    importedLine.state = actualState;
+                    phone.lines.add(importedLine);
+                    System.out.println("[UNIFIED_PHONE V12] 導入新線路: " + lineId + " 對方: " + remoteParty + " 狀態: " + actualState);
                 }
             }
+
+            // 第二輪遍歷：移除在 Server 端已經不存在的線路
+            phone.lines.removeIf(line -> !activeCallsOnServer.contains(line.call));
+
+            // 最後，重新校準活躍線路
+            recalculateActiveLine(phone);
             
-            // 移除已經不存在的通話（基於對方號碼檢查）
-            java.util.Set<String> currentRemoteParties = new java.util.HashSet<>();
-            for (String callId : currentCallIds) {
-                String remoteParty = callId.split("_")[0]; // 提取對方號碼
-                currentRemoteParties.add(remoteParty);
-            }
-            
-            // 檢查並移除不存在的線路，同時推送事件
-            java.util.List<PhoneLine> linesToRemove = new java.util.ArrayList<>();
-            for (PhoneLine line : phone.lines) {
-                if (!currentRemoteParties.contains(line.remoteParty)) {
-                    linesToRemove.add(line);
-                    hasStateChange[0] = true;
-                    // *** 簡化線路移除事件 - 只記錄日誌 ***
-                    System.out.println("[UNIFIED_PHONE] 移除不存在的線路: " + line.lineId + " (對方: " + line.remoteParty + ")");
-                }
-            }
-            phone.lines.removeAll(linesToRemove);
-            
-            // *** 簡化總體更新事件 - 只在線路數量變化時推送 ***
-            if (hasStateChange[0] && linesToRemove.size() > 0) {
-                sendPhoneStateChangeEvent(extension, "line_cleared", "活躍線路已清除");
-            }
-            
+            // 觸發一次全局狀態同步事件，通知前端更新
+            sseService.sendEvent(extension, "phone_event", Map.of("action", "full_sync", "message", "Phone state synchronized"));
+
         } catch (Exception e) {
-            System.err.println("[UNIFIED_PHONE] 檢測現有通話失敗: " + e.getMessage());
+            System.err.println("[UNIFIED_PHONE V12] 檢測現有通話失敗: " + e.getMessage());
         }
     }
     
@@ -2163,12 +2112,29 @@ public class UnifiedPhoneService {
                 }
             }
 
-            // --- 標準備援邏輯：先用一個臨時的號碼撐住，以便我們分析日誌 ---
+            // --- 標準備援邏輯：正確判斷撥出/來電並返回對方號碼 ---
             if (call instanceof CallControlCall) {
                 CallControlCall controlCall = (CallControlCall) call;
                 Address callingAddress = controlCall.getCallingAddress();
-                if (callingAddress != null) {
+                Address calledAddress = controlCall.getCalledAddress();
+
+                if (callingAddress != null && calledAddress != null) {
+                    String callingNumber = callingAddress.getName();
+                    String calledNumber = calledAddress.getName();
+
+                    // 如果主叫號碼是本地分機，說明這是撥出電話，應該顯示被叫號碼
+                    if (callingNumber != null && callingNumber.equals(localExtension)) {
+                        fallbackNumber = calledNumber != null ? calledNumber : "未知被叫方";
+                        System.out.println("[findRemoteParty V12] 撥出電話，對方: " + fallbackNumber);
+                    } else {
+                        // 否則這是來電，顯示主叫號碼
+                        fallbackNumber = callingNumber != null ? callingNumber : "未知主叫方";
+                        System.out.println("[findRemoteParty V12] 來電，對方: " + fallbackNumber);
+                    }
+                } else if (callingAddress != null) {
+                    // 只有主叫地址可用時，使用它作為備援
                     fallbackNumber = callingAddress.getName();
+                    System.out.println("[findRemoteParty V12] 僅主叫地址可用: " + fallbackNumber);
                 }
             }
             
@@ -2453,6 +2419,24 @@ public class UnifiedPhoneService {
         return false;
     }
     
+    /**
+     * 新增的輔助方法：重新計算並設定活躍線路
+     */
+    private void recalculateActiveLine(PhoneState phone) {
+        // 規則：TALKING 狀態的線路優先級最高
+        PhoneLine talkingLine = phone.lines.stream()
+            .filter(line -> line.state == LineState.TALKING)
+            .findFirst()
+            .orElse(null);
+
+        if (talkingLine != null) {
+            phone.activeLine = talkingLine.lineId;
+        } else {
+            // 如果沒有通話中的，就沒有活躍線路
+            phone.activeLine = null;
+        }
+    }
+
     /**
      * 狀態監控備用機制 - 定期檢查所有分機的狀態變化
      */

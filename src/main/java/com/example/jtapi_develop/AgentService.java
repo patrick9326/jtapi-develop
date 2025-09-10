@@ -2,6 +2,7 @@ package com.example.jtapi_develop;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.context.ApplicationContext;
 import javax.telephony.*;
 import javax.telephony.callcontrol.*;
 import javax.telephony.callcenter.*;
@@ -13,10 +14,18 @@ import java.util.HashMap;
 public class AgentService {
     
     @Autowired
-    private PhoneCallService phoneCallService;
+    private ApplicationContext applicationContext;
     
     @Autowired
     private SseService sseService;
+    
+    /**
+     * 動態獲取 PhoneCallService，避免循環依賴
+     */
+    private PhoneCallService getPhoneCallService() {
+        return applicationContext.getBean(PhoneCallService.class);
+    }
+    
     /**
      * Agent 狀態類
      */
@@ -100,7 +109,7 @@ public class AgentService {
             logToMemory("[AGENT] 使用 AgentTerminal.addAgent() API 登入 Agent: " + agentId + " 在分機: " + extension);
             
             // 檢查分機是否已登入，如果沒有則嘗試自動登入
-            var conn = phoneCallService.getExtensionConnection(extension);
+            var conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 logToMemory("[AGENT] 分機 " + extension + " 未登入，嘗試自動連接 CTI 系統");
             }
@@ -294,7 +303,7 @@ public class AgentService {
             logToMemory("[AGENT] 開始完整的硬登出流程 - Agent: " + agentId);
             
             // 取得分機連線
-            PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+            PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 logToMemory("[AGENT] 無法取得分機連線，無法使用 API 登出");
                 return false;
@@ -372,7 +381,7 @@ public class AgentService {
                         logToMemory("[AGENT] 找不到註銷方法，嘗試手動清理");
                         try {
                             // 從 PhoneCallService 中移除這個連線
-                            phoneCallService.clearExtensionConnection(extension);
+                            getPhoneCallService().clearExtensionConnection(extension);
                             logToMemory("[AGENT] ✓ 已從連線池中移除分機連線");
                         } catch (Exception e) {
                             logToMemory("[AGENT] ✗ 清理連線池失敗: " + e.getMessage());
@@ -435,7 +444,7 @@ public class AgentService {
             logToMemory("[AGENT] 開始 Agent 登入流程 - Agent ID: " + agentId + ", Extension: " + extension);
             
             // 取得分機的連線
-            PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+            PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 logToMemory("[AGENT] 錯誤：無法取得分機連線: " + extension);
                 logToMemory("[AGENT] 嘗試先登入分機到 CTI 系統");
@@ -446,11 +455,11 @@ public class AgentService {
                 // 方法1: 使用分機號碼登入
                 try {
                     java.util.concurrent.CompletableFuture<String> loginResult = 
-                        phoneCallService.loginExtension(extension, "");
+                        getPhoneCallService().loginExtension(extension, "");
                     String result = loginResult.get(30, java.util.concurrent.TimeUnit.SECONDS);
                     logToMemory("[AGENT] 分機登入結果: " + result);
                     
-                    conn = phoneCallService.getExtensionConnection(extension);
+                    conn = getPhoneCallService().getExtensionConnection(extension);
                     if (conn != null) {
                         logToMemory("[AGENT] 分機登入成功，取得連線");
                     }
@@ -463,15 +472,15 @@ public class AgentService {
                     logToMemory("[AGENT] 嘗試使用 CTI 用戶登入 (ctiuser)");
                     try {
                         java.util.concurrent.CompletableFuture<String> ctiResult = 
-                            phoneCallService.loginExtension("ctiuser", "Avaya123!");
+                            getPhoneCallService().loginExtension("ctiuser", "Avaya123!");
                         String result = ctiResult.get(30, java.util.concurrent.TimeUnit.SECONDS);
                         logToMemory("[AGENT] CTI 用戶登入結果: " + result);
                         
                         // 檢查是否可以透過 CTI 連線取得分機
-                        conn = phoneCallService.getExtensionConnection(extension);
+                        conn = getPhoneCallService().getExtensionConnection(extension);
                         if (conn == null) {
                             // 嘗試取得 CTI 連線本身
-                            conn = phoneCallService.getExtensionConnection("ctiuser");
+                            conn = getPhoneCallService().getExtensionConnection("ctiuser");
                             if (conn != null) {
                                 logToMemory("[AGENT] 透過 CTI 用戶取得連線，嘗試建立分機關聯");
                             }
@@ -499,7 +508,7 @@ public class AgentService {
             AgentTerminal agentTerminal = (AgentTerminal) conn.terminal;
             
             // 取得 Provider 和 ACD Address
-            Provider provider = phoneCallService.getProvider();
+            Provider provider = getPhoneCallService().getProvider();
             if (provider == null) {
                 System.out.println("[AGENT] Provider 為 null");
                 return false;
@@ -717,7 +726,7 @@ public class AgentService {
             System.out.println("[AGENT] 嘗試使用 JTAPI CallCenter API 登出");
             
             // 取得 Provider 和 Address
-            Provider provider = phoneCallService.getProvider();
+            Provider provider = getPhoneCallService().getProvider();
             if (provider == null) {
                 System.out.println("[AGENT] Provider 為 null，無法使用 API");
                 return false;
@@ -762,7 +771,7 @@ public class AgentService {
             // 方法2: 嘗試從 Terminal 取得 Agent
             if (agent == null) {
                 try {
-                    PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+                    PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
                     if (conn != null && conn.terminal instanceof AgentTerminal) {
                         AgentTerminal agentTerminal = (AgentTerminal) conn.terminal;
                         Agent[] agents = agentTerminal.getAgents();
@@ -1152,7 +1161,7 @@ public class AgentService {
             logToMemory("[AGENT] 開始設定 Agent 工作模式 - Extension: " + extension + ", Mode: " + mode);
             
             // 取得分機連線
-            PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+            PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 logToMemory("[AGENT] 無法取得分機連線，無法設定工作模式");
                 return false;
@@ -1540,7 +1549,7 @@ public class AgentService {
         try {
             System.out.println("[AGENT] 直接執行功能代碼: " + featureCode + " 在分機: " + extension);
             
-            var conn = phoneCallService.getExtensionConnection(extension);
+            var conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 System.out.println("[AGENT] 分機連線不存在");
                 return;
@@ -1594,7 +1603,7 @@ public class AgentService {
      */
     private boolean sendDTMFFeatureCode(String extension, String featureCode) {
         try {
-            var conn = phoneCallService.getExtensionConnection(extension);
+            var conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) return false;
             
             var extensionConn = (PhoneCallService.ExtensionConnection) conn;
@@ -1626,7 +1635,7 @@ public class AgentService {
      */
     private boolean sendCallFeatureCode(String extension, String featureCode) {
         try {
-            var conn = phoneCallService.getExtensionConnection(extension);
+            var conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) return false;
             
             var extensionConn = (PhoneCallService.ExtensionConnection) conn;
@@ -1667,7 +1676,7 @@ public class AgentService {
         try {
             System.out.println("[AGENT] 從 Avaya Server 查詢分機 " + extension + " 的 Agent");
             
-            var conn = phoneCallService.getExtensionConnection(extension);
+            var conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 System.out.println("[AGENT] 分機 " + extension + " 沒有連線");
                 return null;
@@ -1705,7 +1714,7 @@ public class AgentService {
      */
     private java.util.Set<String> getAllActiveExtensions() {
         try {
-            return phoneCallService.getAllExtensionConnections().keySet();
+            return getPhoneCallService().getAllExtensionConnections().keySet();
         } catch (Exception e) {
             System.err.println("[AGENT] 取得活躍分機列表失敗: " + e.getMessage());
             return java.util.Collections.emptySet();
@@ -1965,7 +1974,7 @@ public class AgentService {
         try {
             // 1. 檢查分機連線
             diagnosis.append("1. 分機連線檢查:\n");
-            PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+            PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 diagnosis.append("   ❌ 無法取得分機連線\n");
                 diagnosis.append("   → 請確認分機是否已登入 CTI 系統\n\n");
@@ -2027,7 +2036,7 @@ public class AgentService {
             
             // 5. 檢查 Provider
             diagnosis.append("\n5. Provider 檢查:\n");
-            Provider provider = phoneCallService.getProvider();
+            Provider provider = getPhoneCallService().getProvider();
             if (provider == null) {
                 diagnosis.append("   ❌ Provider 為 null\n");
             } else {
@@ -2126,7 +2135,7 @@ public class AgentService {
             logToMemory("[AGENT] 設置連線監聽器 - Extension: " + extension + ", AgentID: " + agentId);
             
             // 獲取分機連線
-            PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+            PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 logToMemory("[AGENT] 無法設置連線監聽器：找不到分機連線");
                 return;
@@ -2138,7 +2147,66 @@ public class AgentService {
                 public void connectionDisconnected(ConnectionEvent connectionEvent) {
                     // 通話斷線事件 - Manual-in 模式的關鍵事件
                     logToMemory("[AGENT] Manual-in 模式檢測到通話斷線 - Extension: " + extension);
-                    handleConnectionDisconnect(connectionEvent, extension, agentId);
+                    
+                    // 🔄 [智能模式] 判斷是否為 VDN 來電，只有 VDN 來電才觸發 ACW 轉換
+                    try {
+                        Connection conn = connectionEvent.getConnection();
+                        Call call = conn.getCall();
+                        
+                        if (call == null) {
+                            logToMemory("[AGENT] [通話分析] Call 物件為 null，跳過分析");
+                            return;
+                        }
+                        
+                        Connection[] connections = call.getConnections();
+                        
+                        logToMemory("[AGENT] [通話分析] 通話ID: " + call.toString());
+                        
+                        if (connections == null) {
+                            logToMemory("[AGENT] [通話分析] ⚠️ connections 數組為 null，使用簡化分析");
+                            // 使用簡化的 VDN 判斷邏輯
+                            boolean isVdnCall = analyzeVdnCallSimplified(call, extension);
+                            if (isVdnCall) {
+                                logToMemory("[AGENT] ✅ 簡化分析：檢測為 VDN 來電，將觸發 ACW 轉換");
+                                handleConnectionDisconnect(connectionEvent, extension, agentId);
+                            } else {
+                                logToMemory("[AGENT] ⭕ 簡化分析：檢測為直撥分機來電，不觸發 ACW 轉換");
+                            }
+                        } else {
+                            logToMemory("[AGENT] [通話分析] 連線總數: " + connections.length);
+                            
+                            for (Connection connection : connections) {
+                                String address = connection.getAddress().getName();
+                                logToMemory("[AGENT] [通話分析] 連線地址: " + address);
+                            }
+                            
+                            // 判斷是否為 VDN 來電
+                            boolean isVdnCall = analyzeVdnCall(call, connections, extension);
+                            
+                            if (isVdnCall) {
+                                logToMemory("[AGENT] ✅ 檢測為 VDN 來電，將觸發 ACW 轉換");
+                                handleConnectionDisconnect(connectionEvent, extension, agentId);
+                            } else {
+                                logToMemory("[AGENT] ⭕ 檢測為直撥分機來電，不觸發 ACW 轉換");
+                            }
+                        }
+                        
+                    } catch (Exception e) {
+                        logToMemory("[AGENT] 通話分析失敗，預設不觸發 ACW: " + e.getMessage());
+                    }
+                    
+                    // ✨ 電話掛斷後主動發送 Agent 狀態確認 SSE
+                    new Thread(() -> {
+                        try {
+                            Thread.sleep(2000); // 等待2秒讓系統狀態穩定
+                            
+                            logToMemory("[AGENT] [狀態確認] 通話掛斷後檢查 Agent 狀態");
+                            sendAgentStatusConfirmationSSE(extension);
+                            
+                        } catch (Exception e) {
+                            logToMemory("[AGENT] [狀態確認] 發送狀態確認 SSE 失敗: " + e.getMessage());
+                        }
+                    }).start();
                 }
                 
                 @Override
@@ -2256,7 +2324,7 @@ public class AgentService {
             logToMemory("[AGENT] 設置通話結束監聽器 - Extension: " + extension + ", AgentID: " + agentId);
             
             // 獲取分機連線
-            PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+            PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 logToMemory("[AGENT] 無法設置通話監聽器：找不到分機連線");
                 return;
@@ -2346,6 +2414,198 @@ public class AgentService {
             
         } catch (Exception e) {
             logToMemory("[AGENT] 設置通話結束監聽器失敗: " + e.getMessage());
+        }
+    }
+    
+    /**
+     * 電話掛斷後發送 Agent 狀態確認 SSE
+     */
+    private void sendAgentStatusConfirmationSSE(String extension) {
+        try {
+            logToMemory("[AGENT] [狀態確認] 開始獲取 Agent 當前狀態");
+            
+            // 獲取當前 Agent 狀態
+            String statusResult = getAgentStatus(extension);
+            
+            // 解析狀態資訊
+            String currentState = "UNKNOWN";
+            if (statusResult.contains("後處理未就緒")) {
+                currentState = "ACW";
+            } else if (statusResult.contains("就緒") && !statusResult.contains("未就緒")) {
+                currentState = "READY";
+            } else if (statusResult.contains("未就緒")) {
+                currentState = "NOT_READY";
+            } else if (statusResult.contains("忙碌")) {
+                currentState = "BUSY";
+            }
+            
+            logToMemory("[AGENT] [狀態確認] 當前檢測到的狀態: " + currentState);
+            
+            // 發送狀態確認 SSE 事件
+            Map<String, String> eventData = new HashMap<>();
+            eventData.put("action", "status_confirmation");
+            eventData.put("currentState", currentState);
+            eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+            eventData.put("source", "connection_disconnected");
+            
+            sseService.sendEvent(extension, "agent_event", eventData);
+            logToMemory("[AGENT] [狀態確認] 已發送狀態確認 SSE 事件: " + currentState);
+            
+        } catch (Exception e) {
+            logToMemory("[AGENT] [狀態確認] 處理狀態確認時發生錯誤: " + e.getMessage());
+        }
+    }
+    
+    /**
+     * 簡化的 VDN 來電分析（當 connections 數組為 null 時使用）
+     */
+    private boolean analyzeVdnCallSimplified(Call call, String extension) {
+        try {
+            logToMemory("[AGENT] [簡化VDN分析] 開始分析通話類型");
+            
+            // 只檢查被叫地址 (CalledAddress)
+            if (call instanceof javax.telephony.callcontrol.CallControlCall) {
+                javax.telephony.callcontrol.CallControlCall controlCall = (javax.telephony.callcontrol.CallControlCall) call;
+                
+                try {
+                    javax.telephony.Address calledAddr = controlCall.getCalledAddress();
+                    if (calledAddr != null) {
+                        String calledNumber = calledAddr.getName();
+                        logToMemory("[AGENT] [簡化VDN分析] 被叫號碼: " + calledNumber + "，Agent分機: " + extension);
+                        
+                        if (!extension.equals(calledNumber)) {
+                            // 被叫號碼不是 Agent 分機，可能是透過 VDN 轉接
+                            logToMemory("[AGENT] [簡化VDN分析] ✅ 被叫號碼不等於分機號碼，判定為 VDN 來電");
+                            return true;
+                        } else {
+                            // 被叫號碼就是 Agent 分機，直撥來電
+                            logToMemory("[AGENT] [簡化VDN分析] ⭕ 被叫號碼等於分機號碼，判定為直撥來電");
+                            return false;
+                        }
+                    }
+                } catch (Exception e) {
+                    logToMemory("[AGENT] [簡化VDN分析] 無法獲取被叫地址: " + e.getMessage());
+                }
+            }
+            
+            // 如果無法判斷，預設為直撥來電（保守策略）
+            logToMemory("[AGENT] [簡化VDN分析] ⭕ 無法確定通話類型，預設為直撥來電");
+            return false;
+            
+        } catch (Exception e) {
+            logToMemory("[AGENT] [簡化VDN分析] 分析過程發生錯誤: " + e.getMessage());
+            // 發生錯誤時預設為不觸發 ACW（保守策略）
+            return false;
+        }
+    }
+    
+    /**
+     * 分析是否為 VDN 來電
+     * VDN (Vector Directory Number) 來電的特徵：
+     * 1. 通常有 3 個或更多連線（客戶 -> VDN -> Agent）
+     * 2. 被叫號碼不等於 Agent 分機號碼
+     * 3. 可能包含特定的 VDN 號碼格式
+     */
+    private boolean analyzeVdnCall(Call call, Connection[] connections, String extension) {
+        try {
+            logToMemory("[AGENT] [VDN分析] 開始分析通話類型，總連線數: " + connections.length);
+            
+            // 規則1: VDN 來電通常有多個連線（客戶 -> VDN -> Agent）
+            if (connections.length >= 3) {
+                logToMemory("[AGENT] [VDN分析] 多連線通話 (≥3)，可能是 VDN 來電");
+            }
+            
+            // 規則2: 檢查被叫地址 (CalledAddress)
+            if (call instanceof javax.telephony.callcontrol.CallControlCall) {
+                javax.telephony.callcontrol.CallControlCall controlCall = (javax.telephony.callcontrol.CallControlCall) call;
+                
+                try {
+                    javax.telephony.Address calledAddr = controlCall.getCalledAddress();
+                    if (calledAddr != null) {
+                        String calledNumber = calledAddr.getName();
+                        logToMemory("[AGENT] [VDN分析] 被叫號碼: " + calledNumber + "，Agent分機: " + extension);
+                        
+                        if (!extension.equals(calledNumber)) {
+                            // 被叫號碼不是 Agent 分機，可能是透過 VDN 轉接
+                            logToMemory("[AGENT] [VDN分析] ✅ 被叫號碼不等於分機號碼，判定為 VDN 來電");
+                            return true;
+                        } else {
+                            // 被叫號碼就是 Agent 分機，直撥來電
+                            logToMemory("[AGENT] [VDN分析] ⭕ 被叫號碼等於分機號碼，判定為直撥來電");
+                            return false;
+                        }
+                    }
+                } catch (Exception e) {
+                    logToMemory("[AGENT] [VDN分析] 無法獲取被叫地址: " + e.getMessage());
+                }
+            }
+            
+            // 規則3: 檢查連線地址模式
+            int nonAgentAddresses = 0;
+            for (Connection connection : connections) {
+                String address = connection.getAddress().getName();
+                if (!extension.equals(address)) {
+                    nonAgentAddresses++;
+                    
+                    // 檢查是否為 VDN 號碼格式（這裡可以根據你的 VDN 編號規則調整）
+                    if (address.matches("^[1-9]\\d{2,4}$")) { // 3-5位數字的可能是 VDN
+                        logToMemory("[AGENT] [VDN分析] 發現可能的 VDN 號碼: " + address);
+                    }
+                }
+            }
+            
+            // 如果有多個非 Agent 地址，可能是 VDN 來電
+            if (nonAgentAddresses >= 2) {
+                logToMemory("[AGENT] [VDN分析] ✅ 多個非Agent地址 (" + nonAgentAddresses + ")，判定為 VDN 來電");
+                return true;
+            }
+            
+            // 預設判定為直撥來電
+            logToMemory("[AGENT] [VDN分析] ⭕ 預設判定為直撥來電");
+            return false;
+            
+        } catch (Exception e) {
+            logToMemory("[AGENT] [VDN分析] 分析過程發生錯誤: " + e.getMessage());
+            // 發生錯誤時預設為不觸發 ACW（保守策略）
+            return false;
+        }
+    }
+    
+    /**
+     * 分析通話類型，區分客服來電和直撥分機來電
+     */
+    private boolean analyzeCallType(Call call, Connection[] connections, String extension) {
+        try {
+            // 規則1: 客服來電通常有多個連線（客戶 -> 系統 -> Agent）
+            if (connections.length >= 3) {
+                logToMemory("[AGENT] [通話分析] 多連線通話，可能是客服來電 (連線數: " + connections.length + ")");
+                return true;
+            }
+            
+            // 規則2: 檢查來電地址是否為外部號碼（非內部分機）
+            for (Connection connection : connections) {
+                String address = connection.getAddress().getName();
+                
+                // 如果不是目標分機本身
+                if (!extension.equals(address)) {
+                    // 檢查是否為內部分機（通常是4位數字，1000-9999）
+                    if (address.matches("^[1-9]\\d{3}$")) {
+                        logToMemory("[AGENT] [通話分析] 檢測到內部分機來電: " + address + " -> " + extension);
+                        return false; // 內部直撥
+                    } else {
+                        logToMemory("[AGENT] [通話分析] 檢測到外部來電: " + address + " -> " + extension);
+                        return true;  // 外部來電（可能是客服）
+                    }
+                }
+            }
+            
+            // 規則3: 預設情況 - 如果無法明確判斷，傾向於認為是客服來電
+            logToMemory("[AGENT] [通話分析] 無法明確判斷通話類型，預設為客服來電");
+            return true;
+            
+        } catch (Exception e) {
+            logToMemory("[AGENT] [通話分析] 分析過程發生錯誤: " + e.getMessage());
+            return true; // 發生錯誤時預設為客服來電
         }
     }
     
@@ -2481,7 +2741,7 @@ public class AgentService {
             logToMemory("[AGENT] 設置 Agent 狀態監聽器 - Extension: " + extension + ", AgentID: " + agentId);
             
             // 獲取分機連線
-            PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+            PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 logToMemory("[AGENT] 無法設置監聽器：找不到分機連線");
                 return;
@@ -2495,15 +2755,138 @@ public class AgentService {
             
             AgentTerminal agentTerminal = (AgentTerminal) conn.terminal;
             
-            // 暫時簡化實現：不使用事件監聽器，而是在設定工作模式時添加特殊邏輯
-            logToMemory("[AGENT] 暫時跳過事件監聽器設置，使用替代方案");
-            // TODO: 實現事件監聽器（需要更深入了解 Avaya JTAPI 的監聽器架構）
+            // 實現完整的 AgentTerminalListener
+            javax.telephony.callcenter.AgentTerminalListener agentListener = new javax.telephony.callcenter.AgentTerminalListener() {
+                @Override
+                public void terminalListenerEnded(TerminalEvent terminalEvent) {
+                    // 終端事件傳輸結束
+                }
+                
+                @Override
+                public void agentTerminalBusy(javax.telephony.callcenter.AgentTerminalEvent event) {
+                    logToMemory("[AGENT_EVENT] " + extension + ": Agent變為忙碌狀態");
+                    pushAgentStateChange(extension, "BUSY", "Agent變為忙碌狀態");
+                }
+                
+                @Override
+                public void agentTerminalNotReady(javax.telephony.callcenter.AgentTerminalEvent event) {
+                    logToMemory("[AGENT_EVENT] " + extension + ": Agent變為休息狀態 (Not Ready)");
+                    pushAgentStateChange(extension, "NOT_READY", "Agent變為休息狀態");
+                }
+                
+                @Override
+                public void agentTerminalReady(javax.telephony.callcenter.AgentTerminalEvent event) {
+                    logToMemory("[AGENT_EVENT] " + extension + ": Agent變為待機狀態 (Ready)");
+                    pushAgentStateChange(extension, "READY", "Agent變為待機狀態");
+                }
+                
+                @Override
+                public void agentTerminalWorkNotReady(javax.telephony.callcenter.AgentTerminalEvent event) {
+                    logToMemory("[AGENT_EVENT] " + extension + ": Agent進入ACW狀態 (Work Not Ready)");
+                    pushAgentStateChange(extension, "WORK_NOT_READY", "Agent進入ACW狀態");
+                }
+                
+                @Override
+                public void agentTerminalWorkReady(javax.telephony.callcenter.AgentTerminalEvent event) {
+                    logToMemory("[AGENT_EVENT] " + extension + ": Agent從ACW恢復待機 (Work Ready)");
+                    pushAgentStateChange(extension, "WORK_READY", "Agent從ACW恢復待機");
+                }
+                
+                @Override
+                public void agentTerminalLoggedOn(javax.telephony.callcenter.AgentTerminalEvent event) {
+                    logToMemory("[AGENT_EVENT] " + extension + ": Agent登入事件");
+                    pushAgentStateChange(extension, "LOGGED_IN", "Agent已登入");
+                }
+                
+                @Override
+                public void agentTerminalLoggedOff(javax.telephony.callcenter.AgentTerminalEvent event) {
+                    logToMemory("[AGENT_EVENT] " + extension + ": Agent登出事件");
+                    pushAgentStateChange(extension, "LOGGED_OUT", "Agent已登出");
+                }
+                
+                @Override
+                public void agentTerminalUnknown(javax.telephony.callcenter.AgentTerminalEvent event) {
+                    logToMemory("[AGENT_EVENT] " + extension + ": Agent未知狀態事件");
+                    pushAgentStateChange(extension, "UNKNOWN", "Agent狀態未知");
+                }
+            };
             
-            logToMemory("[AGENT] ✓ Agent 狀態監聽器設置成功");
+            // 將監聽器添加到 AgentTerminal
+            agentTerminal.addTerminalListener(agentListener);
+            
+            // 保存監聽器引用以便清理
+            agentListeners.put(extension, agentListener);
+            
+            logToMemory("[AGENT] ✓ Agent 狀態監聽器設置成功，開始監聽狀態變更");
             
         } catch (Exception e) {
             logToMemory("[AGENT] 設置 Agent 狀態監聽器失敗: " + e.getMessage());
         }
+    }
+    
+    /**
+     * 推播 Agent 狀態變更到前端（簡化版本，避免循環依賴）
+     */
+    private void pushAgentStateChange(String extension, String state, String message) {
+        try {
+            // *** 核心修改：不再獲取完整狀態，只發送簡單通知 ***
+            Map<String, String> eventData = new HashMap<>();
+            eventData.put("action", "agent_state_changed");
+            eventData.put("eventState", state);
+            eventData.put("message", message);
+            eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+            
+            // 透過 SseService 推送名為 "agent_event" 的簡單通知
+            sseService.sendEvent(extension, "agent_event", eventData);
+            
+            logToMemory("[SSE_PUSH] 已推送簡單 agent_event 通知到分機 " + extension + " - " + message);
+        } catch (Exception e) {
+            logToMemory("[SSE_ERROR] Agent 狀態通知推播失敗 " + extension + ": " + e.getMessage());
+        }
+    }
+    
+    /**
+     * 獲取結構化的 Agent 狀態詳情，用於 SSE 推送
+     */
+    public Map<String, Object> getAgentStatusDetails(String extension) {
+        Map<String, Object> details = new HashMap<>();
+        
+        details.put("extension", extension);
+        
+        try {
+            // 使用現有的 Agent 狀態查詢邏輯
+            AgentStatus agentStatus = agentStatuses.get(extension);
+            
+            if (agentStatus == null || !agentStatus.isLoggedIn) {
+                details.put("loginState", "Not Logged In");
+                details.put("state", "未登入");
+                details.put("workMode", "未設定");
+                return details;
+            }
+
+            // 基於 AgentStatus 物件的狀態
+            String stateName = agentStatus.getStatusDisplay();
+            details.put("state", stateName);
+            details.put("rawStatus", agentStatus.status);
+
+            // 工作模式
+            String workModeName = agentStatus.getCallHandlingModeDisplay();
+            details.put("workMode", workModeName);
+            details.put("rawWorkMode", agentStatus.callHandlingMode);
+
+            // 登入狀態和時間資訊
+            details.put("loginState", "Logged In");
+            details.put("loginDuration", agentStatus.getLoginDuration());
+            details.put("agentId", agentStatus.agentId);
+            
+        } catch (Exception e) {
+            details.put("loginState", "Error");
+            details.put("state", "查詢失敗: " + e.getMessage());
+            details.put("workMode", "無法取得");
+            logToMemory("[AGENT] getAgentStatusDetails 失敗: " + e.getMessage());
+        }
+
+        return details;
     }
     
     /**
@@ -2561,7 +2944,7 @@ public class AgentService {
             ConnectionListener connectionListener = connectionListeners.remove(extension);
             if (connectionListener != null) {
                 // 獲取分機連線
-                PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+                PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
                 if (conn != null && conn.address != null) {
                     conn.address.removeCallListener(connectionListener);
                     logToMemory("[AGENT] ✓ 連線監聽器已清理 - Extension: " + extension);
@@ -2580,7 +2963,7 @@ public class AgentService {
             CallListener callListener = callListeners.remove(extension);
             if (callListener != null) {
                 // 獲取分機連線
-                PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+                PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
                 if (conn != null && conn.address != null) {
                     conn.address.removeCallListener(callListener);
                     logToMemory("[AGENT] ✓ 通話監聽器已清理 - Extension: " + extension);
@@ -2599,7 +2982,7 @@ public class AgentService {
             javax.telephony.callcenter.AgentTerminalListener listener = agentListeners.remove(extension);
             if (listener != null) {
                 // 獲取分機連線
-                PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+                PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
                 if (conn != null && conn.terminal instanceof AgentTerminal) {
                     AgentTerminal agentTerminal = (AgentTerminal) conn.terminal;
                     agentTerminal.removeTerminalListener(listener);
@@ -2622,7 +3005,7 @@ public class AgentService {
         
         try {
             // 取得分機連線
-            PhoneCallService.ExtensionConnection conn = phoneCallService.getExtensionConnection(extension);
+            PhoneCallService.ExtensionConnection conn = getPhoneCallService().getExtensionConnection(extension);
             if (conn == null) {
                 return "錯誤：無法取得分機連線，請先登入 Agent";
             }

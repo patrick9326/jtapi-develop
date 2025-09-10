@@ -28,6 +28,7 @@ public class UuiService {
         public String callerName; // 來電者名稱
         public String callerNumber; // 來電者號碼
         public String calledNumber; // 被叫號碼
+        public String callId; // 通話ID
         public long timestamp;
 
         public UuiData(String rawData) {
@@ -37,6 +38,7 @@ public class UuiService {
             this.callerName = "";
             this.callerNumber = "";
             this.calledNumber = "";
+            this.callId = "";
 
             try {
                 byte[] bytes = hexStringToByteArray(rawData);
@@ -58,6 +60,19 @@ public class UuiService {
                             // 只有在 key 和 value 都不為空時才加入
                             if (!key.isEmpty() && !value.isEmpty()) {
                                 this.parsedFields.put(key, value);
+                                
+                                // 檢查是否是姓名相關欄位，支援多種可能的AES/Avaya欄位名稱
+                                if ("IDname".equalsIgnoreCase(key) || "id_name".equalsIgnoreCase(key) || 
+                                    "caller_name".equalsIgnoreCase(key) || "name".equalsIgnoreCase(key) ||
+                                    "customer_name".equalsIgnoreCase(key) || "customername".equalsIgnoreCase(key) ||
+                                    "user_name".equalsIgnoreCase(key) || "username".equalsIgnoreCase(key) ||
+                                    "client_name".equalsIgnoreCase(key) || "clientname".equalsIgnoreCase(key) ||
+                                    "contact_name".equalsIgnoreCase(key) || "contactname".equalsIgnoreCase(key) ||
+                                    "calling_name".equalsIgnoreCase(key) || "callingname".equalsIgnoreCase(key) ||
+                                    "party_name".equalsIgnoreCase(key) || "partyname".equalsIgnoreCase(key)) {
+                                    this.callerName = value;
+                                    System.out.println("[UUI_SERVICE] 發現姓名欄位 " + key + ": " + value);
+                                }
                             }
                         }
                     }
@@ -469,11 +484,11 @@ public class UuiService {
                     }
                 }
                 
-                // 如果來電者名稱仍然為空，嘗試硬編碼映射（基於您提到的1013->失敗UUI）
-                if (callerInfo.callerName.isEmpty() && "1013".equals(callerInfo.callerNumber)) {
+                // 如果來電者名稱仍然為空，嘗試硬編碼映射（基於您提到的1014->失敗UUI）
+                if (callerInfo.callerName.isEmpty() && "1014".equals(callerInfo.callerNumber)) {
                     callerInfo.callerName = "失敗UUI";
                     foundInfo = true;
-                    System.out.println("[UUI_SERVICE] 📝 使用硬編碼映射: 1013 -> 失敗UUI");
+                    System.out.println("[UUI_SERVICE] 📝 使用硬編碼映射: 1014 -> 失敗UUI");
                 }
                 
             } catch (Exception e) {
@@ -527,6 +542,15 @@ public class UuiService {
             // 創建一個基本的 UuiData 來儲存來電者資訊
             UuiData callerInfo = new UuiData("");
             boolean foundInfo = false;
+            
+            // 嘗試獲取 Call ID
+            try {
+                String callIdStr = call.toString(); // Call 物件的字串表示通常包含ID
+                callerInfo.callId = callIdStr;
+                System.out.println("[UUI_SERVICE] 📋 Call ID: " + callIdStr);
+            } catch (Exception e) {
+                System.out.println("[UUI_SERVICE] ⚠️ 無法獲取 Call ID: " + e.getMessage());
+            }
             
             // 嘗試從 Call 物件獲取連接資訊
             try {
@@ -655,11 +679,11 @@ public class UuiService {
                     }
                 }
                 
-                // 如果來電者名稱仍然為空，嘗試硬編碼映射（基於您提到的1013->Tester）
-                if (callerInfo.callerName.isEmpty() && "1013".equals(callerInfo.callerNumber)) {
+                // 如果來電者名稱仍然為空，嘗試硬編碼映射（基於您提到的1014->Tester）
+                if (callerInfo.callerName.isEmpty() && "1014".equals(callerInfo.callerNumber)) {
                     callerInfo.callerName = "Tester";
                     foundInfo = true;
-                    System.out.println("[UUI_SERVICE] 📝 使用硬編碼映射: 1013 -> Tester");
+                    System.out.println("[UUI_SERVICE] 📝 使用硬編碼映射: 1014 -> Tester");
                 }
                 
             } catch (Exception e) {

@@ -1557,7 +1557,7 @@ class AvayaPhoneComponent extends HTMLElement {
         switch (status) {
             case 'ringing':
                 return `
-                    <button class="line-btn answer-btn unhold" data-line-id="${lineId || ''}">接聽</button>
+                    <button class="line-btn answer-btn" data-line-id="${lineId || ''}">接聽</button>
                     <button class="line-btn hangup-btn hangup" data-line-id="${lineId || ''}">掛斷</button>
                 `;
             case 'active':
@@ -1968,20 +1968,44 @@ class AvayaPhoneComponent extends HTMLElement {
         console.log(`[UUI] 開始為分機 ${extension} 獲取 UUI 資料...`);
         
         try {
-            const response = await fetch(`/api/uui/data?extension=${extension}`, {
-                method: 'POST'
-            });
+            // 並行獲取 UUI 資料和線路狀態
+            const [uuiResponse, serverLinesResult] = await Promise.all([
+                fetch(`/api/uui/data?extension=${extension}`, { method: 'POST' }),
+                this.getServerLines()
+            ]);
             
-            if (!response.ok) {
-                console.warn(`[UUI] API 回應錯誤 ${response.status}`);
+            if (!uuiResponse.ok) {
+                console.warn(`[UUI] API 回應錯誤 ${uuiResponse.status}`);
                 return;
             }
             
-            const result = await response.json();
+            const result = await uuiResponse.json();
             console.log(`[UUI] API 回應:`, result);
+            console.log(`[UUI] 線路狀態:`, serverLinesResult);
             
             if (result.status === 'success') {
                 let htmlContent = '<div style="max-height: 300px; overflow-y: auto;">';
+                
+                // 從線路狀態中提取對方號碼（使用與多線面板相同的邏輯）
+                let remotePartyFromLines = 'N/A';
+                let callIdFromAPI = result.callId || 'N/A';
+                
+                if (serverLinesResult) {
+                    const lines = serverLinesResult.split('\n');
+                    for (let line of lines) {
+                        const connectionMatch = line.match(/連線\s+(\d+)(?:\s*\[LineID:\s*([^\]]+)\])?\s*:\s*(.*)/);
+                        if (connectionMatch) {
+                            const connectionInfo = connectionMatch[3];
+                            
+                            // 提取對方號碼 - 使用與多線面板相同的邏輯
+                            const remoteMatch = connectionInfo.match(/↔\s*([+\d\-\(\)\s]+)/);
+                            if (remoteMatch) {
+                                remotePartyFromLines = remoteMatch[1].trim();
+                                break; // 找到第一個就停止
+                            }
+                        }
+                    }
+                }
                 
                 // 將單一UUI資料包裝成陣列格式以保持兼容性
                 const uuiData = [{
@@ -1989,10 +2013,11 @@ class AvayaPhoneComponent extends HTMLElement {
                     callInfo: {
                         callerNumber: result.callerNumber,
                         calledNumber: result.calledNumber,
-                        callId: 'N/A'
+                        callId: callIdFromAPI
                     },
                     rawUuiData: result.rawData,
-                    parsedData: result.parsedFields
+                    parsedData: result.parsedFields,
+                    remotePartyFromLines: remotePartyFromLines
                 }];
                 
                 uuiData.forEach((uuiItem, index) => {
@@ -2004,11 +2029,35 @@ class AvayaPhoneComponent extends HTMLElement {
                     </summary>`;
                     htmlContent += `<div style="padding: 10px; font-size: 13px; line-height: 1.4;">`;
                     
-                    if (uuiItem.callInfo) {
+                    if (uuiItem.callInfo || uuiItem.remotePartyFromLines !== 'N/A') {
                         htmlContent += `<strong>📞 通話資訊:</strong><br>`;
-                        htmlContent += `來電號碼: ${uuiItem.callInfo.callerNumber || 'N/A'}<br>`;
-                        htmlContent += `被叫號碼: ${uuiItem.callInfo.calledNumber || 'N/A'}<br>`;
-                        htmlContent += `呼叫ID: ${uuiItem.callInfo.callId || 'N/A'}<br><br>`;
+                        
+                        // 優先使用從線路狀態提取的對方號碼（更準確）
+                        let displayRemoteParty = uuiItem.remotePartyFromLines;
+                        
+                        // 如果線路狀態沒有對方號碼，則回退到 UUI API 的判斷邏輯
+                        if (displayRemoteParty === 'N/A' && uuiItem.callInfo) {
+                            const callerNumber = uuiItem.callInfo.callerNumber || '';
+                            const calledNumber = uuiItem.callInfo.calledNumber || '';
+                            
+                            if (callerNumber === this.currentExtension) {
+                                // 撥出電話，對方是被叫號碼
+                                displayRemoteParty = calledNumber;
+                            } else {
+                                // 來電，對方是主叫號碼
+                                displayRemoteParty = callerNumber;
+                            }
+                        }
+                        
+                        htmlContent += `對方號碼: ${displayRemoteParty || 'N/A'}<br>`;
+                        
+                        // 如果有來電者姓名，也顯示出來
+                        const callerName = result.callerName;
+                        if (callerName && callerName.trim() !== '') {
+                            htmlContent += `來電者姓名: ${callerName}<br>`;
+                        }
+                        
+                        htmlContent += `<br>`;
                     }
                     
                     if (uuiItem.rawUuiData) {
@@ -2146,13 +2195,35 @@ class AvayaPhoneComponent extends HTMLElement {
         
         // 監聽 Agent 事件
         this.eventSource.addEventListener('agent_event', (event) => {
-            console.log('%c[SSE] 收到 agent_event!', 'color: #fd7e14; font-weight: bold;');
-            console.log('[SSE] 資料:', event.data);
+            console.log('%c[SSE] 收到 agent_event 通知!', 'color: #fd7e14; font-weight: bold;');
+            console.log('[SSE] 通知資料:', event.data);
             
-            // 強制接收Agent事件，不檢查登入狀態
-            // 觸發 Agent 狀態顯示的更新
-            console.log('[SSE] Agent 事件觸發狀態更新...');
-            this.updateAgentStatusDisplay();
+            try {
+                const eventData = JSON.parse(event.data);
+                
+                // 處理狀態確認事件
+                if (eventData.action === 'status_confirmation') {
+                    console.log('%c[SSE] 📋 收到狀態確認事件!', 'color: #28a745; font-weight: bold;');
+                    console.log('[SSE] 確認的狀態:', eventData.currentState);
+                    console.log('[SSE] 來源:', eventData.source);
+                    
+                    // 立即更新狀態顯示
+                    this.updateAgentStatusDisplay();
+                    this.refreshLines();
+                    
+                } else {
+                    // 處理其他 agent_event
+                    console.log('[SSE] Agent 狀態已變更，正在更新顯示...');
+                    this.updateAgentStatusDisplay();
+                    this.refreshLines();
+                }
+                
+            } catch (e) {
+                // 如果解析失敗，使用預設處理
+                console.log('[SSE] Agent 狀態已變更，正在更新顯示...');
+                this.updateAgentStatusDisplay();
+                this.refreshLines();
+            }
         });
 
         // 監聽 Monitor 事件
@@ -2192,58 +2263,7 @@ class AvayaPhoneComponent extends HTMLElement {
                 }
             }
         });
-        
-        // *** SSE-MODIFIED ***: 新增對 Agent 事件的監聽
-        this.eventSource.addEventListener('agent_event', (event) => {
-            console.log('%c[SSE] 收到 agent_event!', 'color: #fd7e14; font-weight: bold;');
-            console.log('[SSE] 資料:', event.data);
-            
-            // 強制接收Agent事件，不檢查登入狀態
-            // 觸發 Agent 狀態顯示的更新
-            console.log('[SSE] Agent 事件觸發狀態更新...');
-            this.refreshLines();
-        });
 
-        // *** SSE-MODIFIED ***: 新增對 Monitor 事件的監聽  
-        this.eventSource.addEventListener('monitor_event', (event) => {
-            console.log('%c[SSE] 收到 monitor_event!', 'color: #17a2b8; font-weight: bold;');
-            const eventData = JSON.parse(event.data);
-            console.log('[SSE] 監聽事件資料:', eventData);
-            
-            // 如果監聽視窗是打開的，就刷新它
-            const monitorWindow = this.shadowRoot.getElementById('monitorWindow');
-            if (monitorWindow && monitorWindow.style.display === 'block') {
-                console.log('[SSE] 監聽視窗已開啟，觸發列表刷新');
-                this.refreshMonitorList();
-            }
-            
-            // 更新監聽狀態顯示
-            if (eventData.action === 'start') {
-                if (eventData.supervisor === this.currentExtension) {
-                    const currentMonitor = this.shadowRoot.getElementById('currentMonitor');
-                    if (currentMonitor) {
-                        currentMonitor.textContent = `正在監聽/闖入: ${eventData.target}`;
-                    }
-                    this.currentMonitorTarget = eventData.target;
-                    console.log(`[SSE] 監聽狀態已更新: 監聽 ${eventData.target}`);
-                }
-            } else if (eventData.action === 'stop' || eventData.action === 'hangup') {
-                if (eventData.supervisor === this.currentExtension) {
-                    const currentMonitor = this.shadowRoot.getElementById('currentMonitor');
-                    if (currentMonitor) {
-                        currentMonitor.textContent = '無監聽/闖入狀態';
-                    }
-                    this.currentMonitorTarget = '';
-                    console.log(`[SSE] 監聽狀態已清除: ${eventData.action}`);
-                }
-            } else if (eventData.action === 'target_status_change') {
-                console.log(`[SSE] 監聽目標 ${eventData.target} 狀態變化: ${eventData.target_action}`);
-                if (monitorWindow && monitorWindow.style.display === 'block') {
-                    console.log('[SSE] 監聽目標狀態變化，觸發列表刷新');
-                    this.refreshMonitorList();
-                }
-            }
-        });
         
         // 新增：監聽通話狀態變化事件（減少頻率）
         this.eventSource.addEventListener('call_status_change', (event) => {
@@ -2374,28 +2394,30 @@ class AvayaPhoneComponent extends HTMLElement {
                 // Debug: 記錄原始狀態響應
                 console.log('[Agent Status Debug] 原始狀態響應:', result);
                 
-                // 根據 Avaya 狀態直接對應
-                if (result.includes('就緒') && !result.includes('未就緒')) {
-                    agentStatus = 'Manual-in';  // Avaya 就緒狀態對應 Manual-in
+                // 優先檢查本地記錄模式
+                if (result.includes('本地記錄模式: 自動接聽') || result.includes('Auto-in')) {
+                    agentStatus = 'Auto-in';
+                } else if (result.includes('本地記錄模式: 手動接聽') || result.includes('Manual-in')) {
+                    agentStatus = 'Manual-in';
+                } 
+                // 優先檢查 ACW 狀態（包含"未就緒"的複合狀態）
+                else if (result.includes('後處理未就緒') || result.includes('後處理') || result.includes('ACW') ||
+                        result.includes('工作中') || result.includes('通話中') || 
+                        result.includes('後續工作') || result.includes('話後') ||
+                        result.includes('工作後') || result.includes('通話後') ||
+                        result.includes('(5)') || result.includes('状态5') ||
+                        result.includes('Status 5') || result.includes('State 5')) {
+                    agentStatus = 'ACW';  // Avaya ACW 狀態對應 ACW (After Call Work)
+                }
+                // 根據 Avaya 狀態對應
+                else if (result.includes('就緒') && !result.includes('未就緒')) {
+                    agentStatus = 'Manual-in';  // 預設就緒狀態對應 Manual-in
                 } else if (result.includes('未就緒')) {
                     agentStatus = 'AUX';  // Avaya 未就緒狀態對應 AUX
-                } else if (result.includes('工作中') || result.includes('通話中') || 
-                          result.includes('後續工作') || result.includes('ACW') ||
-                          result.includes('話後') || result.includes('後處理') ||
-                          result.includes('工作後') || result.includes('通話後') ||
-                          result.includes('(3)') || result.includes('状态3') ||
-                          result.includes('Status 3') || result.includes('State 3')) {
-                    agentStatus = 'ACW';  // Avaya 工作中/後續工作狀態對應 ACW (After Call Work)
                 }
                 // 直接的英文狀態
-                else if (result.includes('Manual-in')) {
-                    agentStatus = 'Manual-in';
-                } else if (result.includes('Auto-in')) {
-                    agentStatus = 'Auto-in';
-                } else if (result.includes('AUX')) {
+                else if (result.includes('AUX')) {
                     agentStatus = 'AUX';
-                } else if (result.includes('ACW')) {
-                    agentStatus = 'ACW';
                 }
                 
                 this.shadowRoot.getElementById('extensionInfo').textContent = `分機: ${this.currentExtension}`;

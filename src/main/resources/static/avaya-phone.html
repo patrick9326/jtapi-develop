@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Avaya Phone System</title>
+    <!-- 載入 html2canvas 函式庫 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <style>
         * {
             margin: 0;
@@ -2490,12 +2492,11 @@ function stopHeartbeat() {
             
             // *** SSE-MODIFIED ***: 新增對 Agent 事件的監聽
             eventSource.addEventListener('agent_event', (event) => {
-                console.log('%c[SSE] 收到 agent_event!', 'color: #fd7e14; font-weight: bold;');
-                console.log('[SSE] 資料:', event.data);
+                console.log('%c[SSE] 收到 agent_event 通知!', 'color: #fd7e14; font-weight: bold;');
+                console.log('[SSE] 通知資料:', event.data);
                 
-                // 強制接收Agent事件，不檢查登入狀態
-                // 觸發 Agent 狀態顯示的更新
-                console.log('[SSE] Agent 事件觸發狀態更新...');
+                // *** 核心修改：收到通知後，主動去查詢最新的狀態 ***
+                console.log('[SSE] Agent 狀態已變更，正在更新顯示...');
                 updateAgentStatusDisplay();
             });
 
@@ -2628,6 +2629,44 @@ function stopHeartbeat() {
             };
         }
 
+        
+        // 從 SSE 事件數據更新 Agent 狀態顯示
+        function updateAgentStatusFromEvent(statusData) {
+            console.log('[AGENT_SSE] 從 SSE 事件更新 Agent 狀態:', statusData);
+            
+            if (!statusData || !statusData.extension) {
+                console.warn('[AGENT_SSE] 無效的狀態數據');
+                return;
+            }
+            
+            try {
+                // 更新 Agent 按鈕顯示
+                const agentBtn = document.getElementById('agentBtn');
+                if (agentBtn && statusData.state) {
+                    const displayText = `Agent: ${statusData.state}`;
+                    agentBtn.textContent = displayText;
+                    console.log('[AGENT_SSE] 已更新 Agent 按鈕文字:', displayText);
+                }
+                
+                // 如果有詳細的狀態信息區域，也同時更新
+                const agentStatusDiv = document.getElementById('agent-status');
+                if (agentStatusDiv && statusData.state && statusData.workMode) {
+                    agentStatusDiv.innerHTML = `
+                        <strong>狀態:</strong> ${statusData.state}<br>
+                        <strong>模式:</strong> ${statusData.workMode}
+                    `;
+                    console.log('[AGENT_SSE] 已更新狀態區域顯示');
+                }
+                
+                // 顯示事件訊息（如果有的話）
+                if (statusData.eventMessage) {
+                    console.log(`[AGENT_SSE] ${statusData.eventMessage}`);
+                }
+                
+            } catch (error) {
+                console.error('[AGENT_SSE] 更新狀態顯示時發生錯誤:', error);
+            }
+        }
         
         async function updateAgentStatusDisplay() {
             if (!agentLoggedIn) return;
