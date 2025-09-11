@@ -31,11 +31,13 @@ public class LicenseController {
     @PostMapping("/login")
     public ResponseEntity<String> login(@RequestBody Map<String, String> payload) {
         String userId = payload.get("userId");
+        String extension = payload.get("extension");
+        
         if (userId == null || userId.isEmpty()) {
             return ResponseEntity.badRequest().body("User ID is required.");
         }
 
-        String sessionId = licenseService.acquireLicense(userId);
+        String sessionId = licenseService.acquireLicense(userId, extension);
 
         if (sessionId != null) {
             String userRole = licenseService.getUserRole(userId);

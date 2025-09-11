@@ -136,6 +136,16 @@ public class LicenseService {
      * @return 如果成功，返回一個新的 session ID；如果失敗，返回 null
      */
     public String acquireLicense(String userId) {
+        return acquireLicense(userId, null);
+    }
+    
+    /**
+     * 嘗試為使用者取得一個授權 (登入)
+     * @param userId 使用者 ID
+     * @param extension 分機號碼 (可選)
+     * @return 如果成功，返回一個新的 session ID；如果失敗，返回 null
+     */
+    public String acquireLicense(String userId, String extension) {
         try {
             // 1. 檢查授權系統是否啟用
             if (!isLicenseEnabled()) {
@@ -172,7 +182,7 @@ public class LicenseService {
             // 5. 檢查是否可以登入（使用數據庫配置的最大用戶數）
             if (canUserLogin(userRole, role, currentUsers)) {
                 String sessionId = UUID.randomUUID().toString();
-                ActiveSession newSession = new ActiveSession(sessionId, userId, userRole, LocalDateTime.now(), LocalDateTime.now());
+                ActiveSession newSession = new ActiveSession(sessionId, userId, userRole, extension, LocalDateTime.now(), LocalDateTime.now());
                 activeSessionRepository.save(newSession);
                 
                 System.out.println("用戶登入成功：" + userId + "，會話ID：" + sessionId + "，當前用戶數：" + (currentUsers + 1) + "/" + getMaxConcurrentUsers());

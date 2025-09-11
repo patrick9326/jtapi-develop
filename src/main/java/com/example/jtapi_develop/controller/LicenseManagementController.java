@@ -2,7 +2,10 @@ package com.example.jtapi_develop.controller;
 
 import com.example.jtapi_develop.service.LicenseService;
 import com.example.jtapi_develop.entity.LicenseConfiguration;
+import com.example.jtapi_develop.entity.ActiveSession;
 import com.example.jtapi_develop.repository.LicenseConfigurationRepository;
+import com.example.jtapi_develop.repository.ActiveSessionRepository;
+import com.example.jtapi_develop.AgentService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -14,10 +17,16 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.List;
+import java.util.ArrayList;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @RestController
 @RequestMapping("/api/license-management")
 public class LicenseManagementController {
+
+    private static final Logger logger = LoggerFactory.getLogger(LicenseManagementController.class);
 
     @Autowired
     private LicenseService licenseService;
@@ -27,6 +36,12 @@ public class LicenseManagementController {
     
     @Autowired
     private DataSource dataSource;
+    
+    @Autowired
+    private ActiveSessionRepository activeSessionRepository;
+    
+    @Autowired
+    private AgentService agentService;
 
     /**
      * 獲取授權系統狀態
@@ -392,6 +407,120 @@ public class LicenseManagementController {
                 ps.setString(3, config[2]);
                 ps.executeUpdate();
             }
+        }
+    }
+    
+    /**
+     * 檢查重複登入 - 在實際登入前檢查是否已經有相同用戶+分機的活躍會話
+     * GET /api/license-management/check-duplicate-login?userId=xxx&extension=xxx
+     */
+    @GetMapping("/check-duplicate-login")
+    public ResponseEntity<Map<String, Object>> checkDuplicateLogin(
+            @RequestParam String userId, 
+            @RequestParam String extension) {
+        Map<String, Object> result = new HashMap<>();
+        
+        try {
+            // 檢查是否有相同 userId + extension 的活躍會話
+            List<ActiveSession> existingSessions = activeSessionRepository.findByUserIdAndExtension(userId, extension);
+            
+            if (!existingSessions.isEmpty()) {
+                result.put("hasDuplicate", true);
+                result.put("duplicateCount", existingSessions.size());
+                result.put("message", String.format("用戶 %s 在分機 %s 已經有 %d 個活躍會話", 
+                    userId, extension, existingSessions.size()));
+                
+                // 提供現有會話的詳細信息
+                List<Map<String, Object>> sessionDetails = new ArrayList<>();
+                for (ActiveSession session : existingSessions) {
+                    Map<String, Object> sessionInfo = new HashMap<>();
+                    sessionInfo.put("sessionId", session.getSessionId());
+                    sessionInfo.put("loginTime", session.getLoginTime().toString());
+                    sessionInfo.put("lastHeartbeat", session.getLastHeartbeatTime().toString());
+                    sessionDetails.add(sessionInfo);
+                }
+                result.put("existingSessions", sessionDetails);
+                
+            } else {
+                result.put("hasDuplicate", false);
+                result.put("duplicateCount", 0);
+                result.put("message", String.format("用戶 %s 在分機 %s 沒有活躍會話，可以登入", userId, extension));
+            }
+            
+            return ResponseEntity.ok(result);
+        } catch (Exception e) {
+            result.put("hasDuplicate", false);
+            result.put("error", "檢查重複登入時發生錯誤：" + e.getMessage());
+            return ResponseEntity.internalServerError().body(result);
+        }
+    }
+    
+    /**
+     * 強制登出特定用戶+分機的所有會話 (Agent + 授權)
+     * POST /api/license-management/force-logout
+     * Body: {"userId": "xxx", "extension": "xxx"}
+     */
+    @PostMapping("/force-logout")
+    public ResponseEntity<Map<String, Object>> forceLogoutUserExtension(
+            @RequestBody Map<String, String> request) {
+        Map<String, Object> result = new HashMap<>();
+        
+        try {
+            String userId = request.get("userId");
+            String extension = request.get("extension");
+            
+            if (userId == null || extension == null) {
+                result.put("success", false);
+                result.put("message", "缺少必要參數 userId 或 extension");
+                return ResponseEntity.badRequest().body(result);
+            }
+            
+            // 1. 找出所有相關的活躍會話
+            List<ActiveSession> existingSessions = activeSessionRepository.findByUserIdAndExtension(userId, extension);
+            
+            if (existingSessions.isEmpty()) {
+                result.put("success", true);
+                result.put("message", "沒有找到需要清理的會話");
+                result.put("clearedSessions", 0);
+                return ResponseEntity.ok(result);
+            }
+            
+            int clearedCount = 0;
+            List<String> clearedSessionIds = new ArrayList<>();
+            
+            // 2. 對每個會話進行清理
+            for (ActiveSession session : existingSessions) {
+                try {
+                    // 2a. 先登出 Agent
+                    String agentLogoutResult = agentService.agentLogout(extension);
+                    logger.info("Force logout agent result for session {}: {}", session.getSessionId(), agentLogoutResult);
+                    
+                    // 2b. 再清理授權會話
+                    activeSessionRepository.delete(session);
+                    
+                    clearedSessionIds.add(session.getSessionId());
+                    clearedCount++;
+                    
+                    logger.info("Successfully cleared session: {} for user: {} extension: {}", 
+                        session.getSessionId(), userId, extension);
+                        
+                } catch (Exception e) {
+                    logger.error("Error clearing session {} for user {} extension {}: {}", 
+                        session.getSessionId(), userId, extension, e.getMessage());
+                }
+            }
+            
+            result.put("success", true);
+            result.put("message", String.format("成功清理 %d 個會話", clearedCount));
+            result.put("clearedSessions", clearedCount);
+            result.put("clearedSessionIds", clearedSessionIds);
+            
+            return ResponseEntity.ok(result);
+            
+        } catch (Exception e) {
+            result.put("success", false);
+            result.put("message", "強制登出時發生錯誤：" + e.getMessage());
+            return ResponseEntity.internalServerError().body(result);
         }
     }
 }

@@ -114,6 +114,12 @@ public class AgentService {
                 logToMemory("[AGENT] 分機 " + extension + " 未登入，嘗試自動連接 CTI 系統");
             }
             
+            // 檢查分機是否被其他Agent佔用
+            String occupiedByResult = checkExtensionOccupiedByOtherAgent(extension, agentId);
+            if (occupiedByResult != null) {
+                return occupiedByResult; // 分機被其他Agent佔用，返回錯誤信息
+            }
+            
             // 清理既有狀態
             cleanupExistingAgentStates(agentId, extension);
             
@@ -1830,6 +1836,62 @@ public class AgentService {
             .filter(agent -> agent.agentId.equals(agentId))
             .findFirst()
             .orElse(null);
+    }
+    
+    /**
+     * 檢查分機是否被其他Agent佔用
+     * @param extension 要檢查的分機號碼
+     * @param currentAgentId 當前要登入的AgentID
+     * @return 如果被佔用則返回錯誤訊息，否則返回null
+     */
+    private String checkExtensionOccupiedByOtherAgent(String extension, String currentAgentId) {
+        try {
+            // 1. 檢查本地狀態記錄
+            AgentStatus existingOnExtension = agentStatuses.get(extension);
+            if (existingOnExtension != null && existingOnExtension.isLoggedIn) {
+                if (!existingOnExtension.agentId.equals(currentAgentId)) {
+                    return "❌ 分機 " + extension + " 已被其他Agent使用\n" +
+                           "目前登入的Agent: " + existingOnExtension.agentId + "\n" +
+                           "登入時間: " + new java.util.Date(existingOnExtension.loginTime) + "\n" +
+                           "登入時長: " + existingOnExtension.getLoginDuration() + " 秒\n\n" +
+                           "💡 請確認：\n" +
+                           "- 該Agent是否已經登出\n" +
+                           "- 或選擇其他分機號碼\n" +
+                           "- 或聯繫管理員處理衝突";
+                }
+            }
+            
+            // 2. 檢查 Avaya Server 上的實際狀態
+            Agent[] agents = getAgentsFromAvayaServer(extension);
+            if (agents != null && agents.length > 0) {
+                for (Agent agent : agents) {
+                    try {
+                        String serverAgentId = agent.getAgentID();
+                        if (!serverAgentId.equals(currentAgentId)) {
+                            int agentState = agent.getState();
+                            String stateDisplay = getAvayaAgentStateDisplay(agentState);
+                            
+                            return "❌ 分機 " + extension + " 在Avaya系統中已被其他Agent使用\n" +
+                                   "Avaya Server上的Agent: " + serverAgentId + "\n" +
+                                   "Agent狀態: " + stateDisplay + " (" + agentState + ")\n\n" +
+                                   "💡 解決方案：\n" +
+                                   "- 請先將 Agent " + serverAgentId + " 從分機 " + extension + " 登出\n" +
+                                   "- 或使用其他空閒的分機號碼\n" +
+                                   "- 如果該Agent應該已經登出，請聯繫系統管理員";
+                        }
+                    } catch (Exception e) {
+                        logToMemory("[AGENT] 檢查 Avaya Server Agent 狀態時發生錯誤: " + e.getMessage());
+                    }
+                }
+            }
+            
+            return null; // 沒有衝突
+            
+        } catch (Exception e) {
+            logToMemory("[AGENT] 檢查分機佔用狀態時發生錯誤: " + e.getMessage());
+            // 檢查失敗時不阻止登入，但記錄警告
+            return null;
+        }
     }
     
     /**

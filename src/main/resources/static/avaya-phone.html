@@ -701,15 +701,6 @@
         <ul class="extension-list" id="extensionList">
             <!-- 監聽列表將動態載入 -->
         </ul>
-        <div id="monitorStatus" style="margin-top: 20px; padding: 15px; background: #e3f2fd; border-radius: 5px; border-left: 4px solid #2196f3; display: block;">
-            <div style="margin-bottom: 10px;">
-                <strong>🎧 監聽狀態:</strong> <span id="currentMonitor"></span>
-            </div>
-            <div style="display: flex; gap: 10px;">
-                <button class="modal-btn primary" onclick="stopMonitor()" style="background: #dc3545;">掛斷</button>
-            </div>
-
-        </div>
 
     </div>
 
@@ -747,7 +738,7 @@ async function login() {
         const licenseResponse = await fetch('/api/license/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: agentId })
+            body: JSON.stringify({ userId: agentId, extension: extension })
         });
 
         if (!licenseResponse.ok) {
@@ -1261,7 +1252,7 @@ function stopHeartbeat() {
                 closeTransferInputModal();
                 
                 // 只有沒有活躍通話時不跳確認彈窗
-                if (result.includes('沒有活躍的通話')) {
+                if (result.includes('沒有活躍的通話') || result.includes('沒有活躍的通話可以轉接') || result.includes('沒有找到處於連接狀態的通話連線')) {
                     return;
                 }
                 

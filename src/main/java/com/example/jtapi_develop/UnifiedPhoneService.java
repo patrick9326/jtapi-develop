@@ -2080,10 +2080,44 @@ public class UnifiedPhoneService {
      * *** 最終偵測版 V12 - 使用 Java 反射機制列出 OriginalCallInfo 的所有可用方法 ***
      */
     private String findRemoteParty(Call call, String localExtension) {
+        StringBuilder debugInfo = new StringBuilder();
         String fallbackNumber = "未知(分析中)"; // 設定一個備用號碼
 
         try {
-            if (call == null) { return "未知(Call為空)"; }
+            if (call == null) { 
+                return "未知(Call為空)"; 
+            }
+
+            // === DEBUG: 收集所有可能的信息 ===
+            debugInfo.append("[DEBUG]");
+            
+            // 1. Call 基本信息
+            debugInfo.append("CallType:").append(call.getClass().getSimpleName()).append("|");
+            
+            // 2. Call 狀態信息
+            try {
+                int callState = call.getState();
+                String stateName = "";
+                switch(callState) {
+                    case Call.IDLE: stateName = "IDLE"; break;
+                    case Call.ACTIVE: stateName = "ACTIVE"; break;
+                    case Call.INVALID: stateName = "INVALID"; break;
+                    default: stateName = "UNKNOWN(" + callState + ")"; break;
+                }
+                debugInfo.append("CallState:").append(stateName).append("|");
+            } catch (Exception e) {
+                debugInfo.append("CallState:ERROR|");
+            }
+            
+            // 3. Call 的 toString 信息
+            try {
+                String callStr = call.toString();
+                if (callStr != null && !callStr.isEmpty()) {
+                    debugInfo.append("CallStr:").append(callStr).append("|");
+                }
+            } catch (Exception e) {
+                debugInfo.append("CallStr:ERROR|");
+            }
 
             // --- 優先邏輯：使用反射來探索 OriginalCallInfo ---
             if (call instanceof com.avaya.jtapi.tsapi.LucentCall) {
@@ -2092,6 +2126,7 @@ public class UnifiedPhoneService {
                     com.avaya.jtapi.tsapi.OriginalCallInfo originalCallInfo = lucentCall.getOriginalCallInfo();
                     
                     if (originalCallInfo != null) {
+                        debugInfo.append("OrigInfo:").append(originalCallInfo.toString()).append("|");
                         System.out.println("========== [findRemoteParty V12 - REFLECTION START] ==========");
                         System.out.println("成功獲取 OriginalCallInfo 物件，開始分析其可用方法...");
                         
@@ -2106,8 +2141,11 @@ public class UnifiedPhoneService {
                         System.out.println("---------------------------------------------------------");
                         System.out.println("請從以上列表中，找出看起來像獲取主叫號碼的方法 (例如 getCallingDevice, getANI, 等)。");
                         System.out.println("========== [findRemoteParty V12 - REFLECTION END] ==========");
+                    } else {
+                        debugInfo.append("OrigInfo:NULL|");
                     }
                 } catch (Exception e) {
+                    debugInfo.append("OrigInfo:ERROR(").append(e.getMessage()).append(")|");
                     System.out.println("[findRemoteParty V12] 探索 OriginalCallInfo 失敗: " + e.getMessage());
                 }
             }
@@ -2118,31 +2156,169 @@ public class UnifiedPhoneService {
                 Address callingAddress = controlCall.getCallingAddress();
                 Address calledAddress = controlCall.getCalledAddress();
 
+                // 3. 地址信息和連接狀態
+                String callingStr = (callingAddress != null) ? callingAddress.toString() : "NULL";
+                String calledStr = (calledAddress != null) ? calledAddress.toString() : "NULL";
+                debugInfo.append("CallingAddr:").append(callingStr).append("|");
+                debugInfo.append("CalledAddr:").append(calledStr).append("|");
+                
+                // 4. 獲取所有 Connection 的狀態信息 (即使能解析到號碼也要看狀態)
+                try {
+                    Connection[] connections = call.getConnections();
+                    if (connections != null && connections.length > 0) {
+                        debugInfo.append("AllConns:");
+                        for (int i = 0; i < connections.length; i++) {
+                            Connection conn = connections[i];
+                            if (conn != null && conn.getAddress() != null) {
+                                String addr = conn.getAddress().getName();
+                                String connState = "";
+                                try {
+                                    int state = conn.getState();
+                                    switch(state) {
+                                        case Connection.IDLE: connState = "IDLE"; break;
+                                        case Connection.INPROGRESS: connState = "INPROGRESS"; break;
+                                        case Connection.ALERTING: connState = "ALERTING"; break;
+                                        case Connection.CONNECTED: connState = "CONNECTED"; break;
+                                        case Connection.DISCONNECTED: connState = "DISCONNECTED"; break;
+                                        case Connection.FAILED: connState = "FAILED"; break;
+                                        case Connection.UNKNOWN: connState = "UNKNOWN"; break;
+                                        default: connState = "STATE(" + state + ")"; break;
+                                    }
+                                } catch (Exception se) {
+                                    connState = "ERROR";
+                                }
+                                debugInfo.append(addr).append("[").append(connState).append("],");
+                            }
+                        }
+                        debugInfo.append("|");
+                    }
+                } catch (Exception e) {
+                    debugInfo.append("AllConns:ERROR|");
+                }
+
                 if (callingAddress != null && calledAddress != null) {
                     String callingNumber = callingAddress.getName();
                     String calledNumber = calledAddress.getName();
+                    
+                    debugInfo.append("CallingNum:").append(callingNumber).append("|");
+                    debugInfo.append("CalledNum:").append(calledNumber).append("|");
 
                     // 如果主叫號碼是本地分機，說明這是撥出電話，應該顯示被叫號碼
                     if (callingNumber != null && callingNumber.equals(localExtension)) {
                         fallbackNumber = calledNumber != null ? calledNumber : "未知被叫方";
+                        debugInfo.append("Direction:OUT|Result:").append(fallbackNumber);
                         System.out.println("[findRemoteParty V12] 撥出電話，對方: " + fallbackNumber);
                     } else {
                         // 否則這是來電，顯示主叫號碼
                         fallbackNumber = callingNumber != null ? callingNumber : "未知主叫方";
+                        debugInfo.append("Direction:IN|Result:").append(fallbackNumber);
                         System.out.println("[findRemoteParty V12] 來電，對方: " + fallbackNumber);
                     }
                 } else if (callingAddress != null) {
                     // 只有主叫地址可用時，使用它作為備援
                     fallbackNumber = callingAddress.getName();
+                    debugInfo.append("OnlyCalling:").append(fallbackNumber);
                     System.out.println("[findRemoteParty V12] 僅主叫地址可用: " + fallbackNumber);
+                } else {
+                    debugInfo.append("NoValidAddr");
+                }
+            } else {
+                debugInfo.append("NotCallControlCall");
+            }
+            
+            // 5. 如果還是沒找到號碼，嘗試從 Connections 獲取更多信息
+            if ("未知(分析中)".equals(fallbackNumber)) {
+                try {
+                    Connection[] connections = call.getConnections();
+                    if (connections != null && connections.length > 0) {
+                        debugInfo.append("|Conns:");
+                        for (int i = 0; i < connections.length; i++) {
+                            Connection conn = connections[i];
+                            if (conn != null && conn.getAddress() != null) {
+                                String addr = conn.getAddress().getName();
+                                String connState = "";
+                                try {
+                                    int state = conn.getState();
+                                    switch(state) {
+                                        case Connection.IDLE: connState = "IDLE"; break;
+                                        case Connection.INPROGRESS: connState = "INPROGRESS"; break;
+                                        case Connection.ALERTING: connState = "ALERTING"; break;
+                                        case Connection.CONNECTED: connState = "CONNECTED"; break;
+                                        case Connection.DISCONNECTED: connState = "DISCONNECTED"; break;
+                                        case Connection.FAILED: connState = "FAILED"; break;
+                                        case Connection.UNKNOWN: connState = "UNKNOWN"; break;
+                                        default: connState = "STATE(" + state + ")"; break;
+                                    }
+                                } catch (Exception se) {
+                                    connState = "ERROR";
+                                }
+                                debugInfo.append(addr).append("[").append(connState).append("],");
+                                if (!addr.equals(localExtension)) {
+                                    fallbackNumber = addr; // 使用第一個非本地的地址
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    debugInfo.append("|Conns:ERROR");
                 }
             }
             
-            return fallbackNumber;
+            // 檢查是否為幽靈通話 (在 debug 模式也要檢查)
+            boolean isGhostCall = false;
+            try {
+                Connection[] connections = call.getConnections();
+                if (connections != null && connections.length == 1) {
+                    Connection conn = connections[0];
+                    if (conn != null && conn.getAddress() != null) {
+                        String addr = conn.getAddress().getName();
+                        if (addr.equals(localExtension)) {
+                            isGhostCall = true;
+                            debugInfo.append("|⚠️GHOST_CALL_DETECTED!");
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                debugInfo.append("|GhostCheck:ERROR");
+            }
+            
+            // 如果還是找不到，就返回 debug 信息
+            if ("未知(分析中)".equals(fallbackNumber)) {
+                if (isGhostCall) {
+                    return "⚠️幽靈通話[DEBUG]" + debugInfo.toString();
+                } else {
+                    return debugInfo.toString();
+                }
+            } else {
+                // 即使找到號碼，也可以選擇顯示部分狀態信息 (可根據需要調整)
+                String callStateStr = "";
+                try {
+                    int callState = call.getState();
+                    switch(callState) {
+                        case Call.IDLE: callStateStr = "IDLE"; break;
+                        case Call.ACTIVE: callStateStr = "ACTIVE"; break;
+                        case Call.INVALID: callStateStr = "INVALID"; break;
+                        default: callStateStr = "STATE(" + callState + ")"; break;
+                    }
+                } catch (Exception e) {
+                    callStateStr = "ERROR";
+                }
+                
+                // 使用前面已經檢查過的 isGhostCall 變數
+                if (isGhostCall) {
+                    return "⚠️幽靈通話[只有本地:" + localExtension + "][CallState:" + callStateStr + "]";
+                }
+                
+                // 選項1: 只返回號碼 (原本行為)
+                // return fallbackNumber;
+                
+                // 選項2: 返回號碼+狀態 (調試用)
+                return fallbackNumber + "[CallState:" + callStateStr + "]";
+            }
 
         } catch (Exception e) {
             System.err.println("[findRemoteParty V12] 發生嚴重錯誤: " + e.getMessage());
-            return "查詢錯誤";
+            return "查詢錯誤:" + e.getMessage();
         }
     }
     
