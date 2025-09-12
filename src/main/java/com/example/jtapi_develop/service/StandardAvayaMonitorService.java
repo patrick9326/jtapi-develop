@@ -19,7 +19,9 @@ import java.util.HashMap;
 import java.util.Set;
 import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.Date;
-import javax.annotation.PreDestroy;
+import jakarta.annotation.PreDestroy;
+import java.util.List;
+import java.util.ArrayList;
 
 /**
  * 標準 Avaya JTAPI 監聽服務
@@ -205,7 +207,6 @@ public class StandardAvayaMonitorService {
             broadcastCallStatusChange(extensionNumber, "ended", call);
         }
         
-        @Override
         public void terminalConnectionRinging(TerminalConnectionEvent event) {
             System.out.println(String.format("[STANDARD_MONITOR] 📳 分機 %s 電話響鈴 - Terminal: %s", 
                 extensionNumber, event.getTerminalConnection().getTerminal().getName()));
@@ -214,7 +215,6 @@ public class StandardAvayaMonitorService {
             broadcastCallStatusChange(extensionNumber, "ringing", event.getCall());
         }
         
-        @Override
         public void terminalConnectionActive(TerminalConnectionEvent event) {
             System.out.println(String.format("[STANDARD_MONITOR] 🟢 分機 %s 連線啟用 - Terminal: %s", 
                 extensionNumber, event.getTerminalConnection().getTerminal().getName()));
@@ -223,7 +223,6 @@ public class StandardAvayaMonitorService {
             broadcastCallStatusChange(extensionNumber, "connected", event.getCall());
         }
         
-        @Override
         public void terminalConnectionDropped(TerminalConnectionEvent event) {
             System.out.println(String.format("[STANDARD_MONITOR] 🔴 分機 %s 連線中斷 - Terminal: %s", 
                 extensionNumber, event.getTerminalConnection().getTerminal().getName()));
@@ -446,8 +445,8 @@ public class StandardAvayaMonitorService {
             List<String> authorizedExtensions = monitorPermissionRepository.findTargetExtensionsBySupervisorIdNative(supervisorId);
             
             // 檢查哪些分機正在被監聽
-            List<String> monitoringExtensions = new java.util.ArrayList<>();
-            List<String> notMonitoringExtensions = new java.util.ArrayList<>();
+            List<String> monitoringExtensions = new ArrayList<>();
+            List<String> notMonitoringExtensions = new ArrayList<>();
             
             for (String extension : authorizedExtensions) {
                 if (monitoredAddresses.containsKey(extension)) {
