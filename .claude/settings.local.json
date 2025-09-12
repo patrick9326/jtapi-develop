@@ -59,7 +59,8 @@
       "Bash(start http://localhost:8080/test-integration.html)",
       "Bash(node:*)",
       "Bash(start http://localhost:8080/avaya-phone.html)",
-      "Bash(start \"Spring Boot\" ./mvnw.cmd spring-boot:run)"
+      "Bash(start \"Spring Boot\" ./mvnw.cmd spring-boot:run)",
+      "Bash(start \"Spring Boot Server\" ./mvnw.cmd spring-boot:run)"
     ],
     "deny": []
   }

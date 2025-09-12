@@ -2411,20 +2411,33 @@ class AvayaPhoneComponent extends HTMLElement {
                 this.refreshMonitorList();
             }
             
-            // 更新監聽狀態顯示
+            // 更新監聽狀態顯示和按鈕狀態
             const currentMonitor = this.shadowRoot.getElementById('currentMonitor');
             if (eventData.action === 'start') {
                 if (eventData.supervisor === this.currentExtension) {
-                    const statusText = eventData.type === 'BARGE_IN' ? 
-                        `正在闖入分機 ${eventData.target}` : 
-                        `正在監聽分機 ${eventData.target}`;
-                    if (currentMonitor) currentMonitor.textContent = statusText;
-                    this.currentMonitorTarget = eventData.target;
+                    if (eventData.status === 'success') {
+                        const statusText = eventData.type === 'BARGE_IN' ? 
+                            `正在闖入分機 ${eventData.target}` : 
+                            `正在監聽分機 ${eventData.target}`;
+                        if (currentMonitor) currentMonitor.textContent = statusText;
+                        this.currentMonitorTarget = eventData.target;
+                        
+                        // 更新按鈕狀態為掛斷按鈕
+                        this.updateMonitorButtonsToHangup(eventData.target, eventData.type === 'BARGE_IN' ? 'barging' : 'monitoring');
+                    } else if (eventData.status === 'failed') {
+                        // 失敗時顯示錯誤消息但不更新按鈕狀態
+                        const actionText = eventData.type === 'BARGE_IN' ? '闖入' : '監聽';
+                        this.showMessage(`${actionText}失敗：${eventData.message || '請檢查分機狀態和權限'}`, 'error');
+                    }
                 }
             } else if (eventData.action === 'stop' || eventData.action === 'hangup') {
                 if (eventData.supervisor === this.currentExtension) {
                     if (currentMonitor) currentMonitor.textContent = '無監聽/闖入狀態';
                     this.currentMonitorTarget = '';
+                    
+                    // 恢復按鈕狀態為監聽/闖入按鈕
+                    this.updateMonitorButtonsToDefault(eventData.target || this.currentMonitorTarget);
+                    
                     console.log(`[SSE] 監聽狀態已清除: ${eventData.action}`);
                 }
             } else if (eventData.action === 'target_status_change') {
@@ -2805,6 +2818,84 @@ class AvayaPhoneComponent extends HTMLElement {
         if (this.refreshLinesTimeout) {
             clearTimeout(this.refreshLinesTimeout);
             this.refreshLinesTimeout = null;
+        }
+    }
+
+    /**
+     * 顯示消息
+     */
+    showMessage(message, type = 'info') {
+        console.log(`[${type.toUpperCase()}]`, message);
+        
+        // 也可以顯示在UI上（如果有消息區域的話）
+        const messageArea = this.shadowRoot.querySelector('.message-area');
+        if (messageArea) {
+            messageArea.innerHTML = `<div class="message ${type}">${message}</div>`;
+            // 3秒後自動清除
+            setTimeout(() => {
+                if (messageArea) messageArea.innerHTML = '';
+            }, 3000);
+        }
+    }
+
+    /**
+     * 更新監聽按鈕為掛斷狀態
+     */
+    updateMonitorButtonsToHangup(targetExtension, actionType) {
+        const monitorList = this.shadowRoot.getElementById('monitorList');
+        if (!monitorList) return;
+
+        // 找到對應分機的按鈕
+        const extensionRows = monitorList.querySelectorAll('.monitor-extension');
+        for (const row of extensionRows) {
+            const extSpan = row.querySelector('.ext-number');
+            if (extSpan && extSpan.textContent === targetExtension) {
+                const actionsDiv = row.querySelector('.monitor-actions');
+                if (actionsDiv) {
+                    // 替換為掛斷按鈕
+                    actionsDiv.innerHTML = `
+                        <button class="btn btn-danger btn-sm hangup-btn" 
+                                onclick="window.avayaPhone.hangupMonitorCall('${targetExtension}')"
+                                title="掛斷${actionType === 'barging' ? '闖入' : '監聽'}">
+                            🔴 掛斷
+                        </button>
+                    `;
+                }
+                break;
+            }
+        }
+    }
+
+    /**
+     * 恢復監聽按鈕為默認狀態
+     */
+    updateMonitorButtonsToDefault(targetExtension) {
+        const monitorList = this.shadowRoot.getElementById('monitorList');
+        if (!monitorList) return;
+
+        // 找到對應分機的按鈕
+        const extensionRows = monitorList.querySelectorAll('.monitor-extension');
+        for (const row of extensionRows) {
+            const extSpan = row.querySelector('.ext-number');
+            if (extSpan && extSpan.textContent === targetExtension) {
+                const actionsDiv = row.querySelector('.monitor-actions');
+                if (actionsDiv) {
+                    // 恢復為監聽/闖入按鈕
+                    actionsDiv.innerHTML = `
+                        <button class="btn btn-primary btn-sm monitor-btn" 
+                                onclick="window.avayaPhone.startMonitoring('${targetExtension}')"
+                                title="開始監聽">
+                            👂 監聽
+                        </button>
+                        <button class="btn btn-warning btn-sm barge-btn" 
+                                onclick="window.avayaPhone.startBargeIn('${targetExtension}')"
+                                title="闖入通話">
+                            📞 闖入
+                        </button>
+                    `;
+                }
+                break;
+            }
         }
     }
 }

@@ -173,9 +173,43 @@ public class SseService {
             }
             
             System.out.println("[SSE_BROADCAST] 廣播完成，成功推送給 " + broadcastCount + " 個有權限的連接");
+            
         } catch (Exception e) {
             System.err.println("[SSE_BROADCAST] 廣播失敗: " + e.getMessage());
             e.printStackTrace();
         }
+    }
+    
+    /**
+     * 檢查是否有監聽面板開啟（有活躍的SSE連接）
+     * @return true 如果有監聽面板連接
+     */
+    public boolean hasActiveMonitorPanel() {
+        return !emitters.isEmpty();
+    }
+    
+    /**
+     * 檢查特定監督者是否有開啟監聽面板
+     * @param supervisorId 監督者ID
+     * @return true 如果該監督者有開啟監聽面板
+     */
+    public boolean hasActiveMonitorPanel(String supervisorId) {
+        // 檢查是否有與此監督者相關的活躍連接
+        // 這裡簡化邏輯：任何SSE連接都代表監聽面板開啟
+        // 實際上應該根據supervisorId來判斷，但目前系統設計中連接是基於分機號的
+        return hasActiveMonitorPanel();
+    }
+    
+    /**
+     * 獲取監聽面板連接狀態詳情
+     * @return 包含連接狀態的Map
+     */
+    public Map<String, Object> getMonitorPanelStatus() {
+        Map<String, Object> status = new java.util.HashMap<>();
+        status.put("hasActivePanel", hasActiveMonitorPanel());
+        status.put("activeConnectionCount", getActiveConnectionCount());
+        status.put("activeExtensions", getActiveExtensions());
+        status.put("timestamp", System.currentTimeMillis());
+        return status;
     }
 }
