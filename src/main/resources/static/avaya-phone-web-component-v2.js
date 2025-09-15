@@ -18,6 +18,11 @@ class AvayaPhoneComponent extends HTMLElement {
         this.userRole = '';
         this.extensionStatusCache = {};
         this.currentTransferType = null;
+        this.isProcessingBarge = false; // 闖入防抖動標記
+        this.isProcessingMonitor = false; // 監聽防抖動標記
+        this.isProcessingStopAll = false; // 掛斷所有監聽防抖動標記
+        this.multilineEventsBound = false; // 多線事件綁定標記
+        this.monitorWindowEventsBound = false; // 監聽視窗事件綁定標記
         this.currentConfirmType = null;
         
         // 多線管理相關變數
@@ -1302,14 +1307,22 @@ class AvayaPhoneComponent extends HTMLElement {
             let html = '';
             for (const extInfo of extensionsInCall) {
                 const ext = extInfo.extension;
-                const statusText = extInfo.status;
+                const statusText = extInfo.status; // 例如 "通話中 ↔ 1001"
                 const statusClass = extInfo.statusClass;
-                
                 console.log(`📊 分機 ${ext} 監聽狀態: ${statusText}`);
+                
+                let displayStatus = statusText;
+                // *** 新增的解析邏輯 ***
+                if (statusText && statusText.includes('↔')) {
+                    const parts = statusText.split('↔');
+                    const statusPart = parts[0].trim();
+                    const remoteParty = parts[1].trim();
+                    displayStatus = `${statusPart} <span style="color: #007bff; font-weight: bold;">↔ ${remoteParty}</span>`;
+                }
                 
                 html += `
                     <li class="extension-item ${statusClass}">
-                        <span>📞 分機 ${ext} - ${statusText}</span>
+                        <span>📞 分機 ${ext} - ${displayStatus}</span>
                         <div class="extension-actions">
                             <button class="action-btn monitor-btn" data-ext="${ext}">監聽</button>
                             <button class="action-btn intrude-btn" data-ext="${ext}">闖入</button>
@@ -1335,6 +1348,13 @@ class AvayaPhoneComponent extends HTMLElement {
      */
     async startMonitoring(targetExtension, buttonElement) {
         try {
+            // 防抖動：檢查是否已在處理中
+            if (this.isProcessingMonitor) {
+                console.log('⚠️ 監聽操作正在處理中，跳過重複請求');
+                return;
+            }
+            
+            this.isProcessingMonitor = true;
             console.log(`🔍 開始監聽分機 ${targetExtension}...`);
             
             // 調用監聽 API
@@ -1345,18 +1365,22 @@ class AvayaPhoneComponent extends HTMLElement {
             const result = await response.text();
             console.log('監聽結果:', result);
             
-            // 顯示結果
-            this.showMessage(result, response.ok ? 'success' : 'error');
+            // 移除彈窗，直接處理結果
             
-            // 如果成功，替換按鈕為掛斷按鈕
+            // 監聽成功，但不替換按鈕
             if (response.ok && (result.includes('監聽已開始') || result.includes('成功'))) {
-                this.replaceButtonWithHangup(buttonElement, targetExtension, 'monitoring');
+                console.log(`✅ 監聽已啟動: ${targetExtension}`);
                 this.currentMonitorTarget = targetExtension;
             }
             
         } catch (error) {
             console.error('啟動監聽失敗:', error);
-            this.showMessage('啟動監聽失敗: ' + error.message, 'error');
+            // 下面這行可以刪除，因為 alert 已經顯示了錯誤訊息
+            // this.showMessage('啟動監聽失敗: ' + error.message, 'error');
+            alert('啟動監聽失敗: ' + error.message); // 保留 alert
+        } finally {
+            // 重置處理狀態
+            this.isProcessingMonitor = false;
         }
     }
     
@@ -1365,6 +1389,13 @@ class AvayaPhoneComponent extends HTMLElement {
      */
     async startBargeIn(targetExtension, buttonElement) {
         try {
+            // 防抖動：檢查是否已在處理中
+            if (this.isProcessingBarge) {
+                console.log('⚠️ 闖入操作正在處理中，跳過重複請求');
+                return;
+            }
+            
+            this.isProcessingBarge = true;
             console.log(`🔊 開始闖入分機 ${targetExtension} 的通話...`);
             
             // 調用闖入 API
@@ -1375,74 +1406,59 @@ class AvayaPhoneComponent extends HTMLElement {
             const result = await response.text();
             console.log('闖入結果:', result);
             
-            // 顯示結果
-            this.showMessage(result, response.ok ? 'success' : 'error');
+            // 移除彈窗，直接處理結果
             
-            // 如果成功，替換按鈕為掛斷按鈕
+            // 闖入成功，但不替換按鈕
             if (response.ok && (result.includes('闖入已開始') || result.includes('成功'))) {
-                this.replaceButtonWithHangup(buttonElement, targetExtension, 'barging');
+                console.log(`✅ 闖入已啟動: ${targetExtension}`);
                 this.currentMonitorTarget = targetExtension;
             }
             
         } catch (error) {
             console.error('啟動闖入失敗:', error);
-            this.showMessage('啟動闖入失敗: ' + error.message, 'error');
+            // 下面這行可以刪除
+            // this.showMessage('啟動闖入失敗: ' + error.message, 'error');
+            alert('啟動闖入失敗: ' + error.message); // 保留 alert
+        } finally {
+            // 重置處理狀態
+            this.isProcessingBarge = false;
         }
     }
     
-    /**
-     * 替換按鈕為掛斷按鈕
-     */
-    replaceButtonWithHangup(buttonElement, targetExtension, actionType) {
-        if (buttonElement) {
-            // 保存原始按鈕的兄弟按鈕
-            const actionsDiv = buttonElement.parentElement;
-            
-            // 清空按鈕容器
-            actionsDiv.innerHTML = `
-                <button class="action-btn hangup-monitor-btn" data-ext="${targetExtension}" style="background: #dc3545;">
-                    掛斷${actionType === 'monitoring' ? '監聽' : '闖入'}
-                </button>
-            `;
-        }
-    }
+    
+    
     
     /**
-     * 掛斷監聽/闖入
+     * 掛斷所有監聽
      */
-    async hangupMonitoring(targetExtension, buttonElement) {
+    async stopAllMonitoring() {
         try {
-            console.log(`📞 掛斷監聽/闖入，分機: ${targetExtension}...`);
+            // 防抖動：檢查是否已在處理停止操作
+            if (this.isProcessingStopAll) {
+                console.log('⚠️ 掛斷操作正在處理中，跳過重複請求');
+                return;
+            }
             
-            // 使用一般的掛斷功能
-            await this.hangup();
+            this.isProcessingStopAll = true;
+            console.log('🔇 開始掛斷所有監聽...');
             
-            // 恢復按鈕為原來的監聽和闖入按鈕
-            this.restoreMonitorButtons(buttonElement, targetExtension);
+            // 調用停止監聽 API
+            const response = await fetch(`/api/monitor/stop?supervisorExtension=${this.currentExtension}`, {
+                method: 'POST'
+            });
             
-            // 清除監聽目標
-            this.currentMonitorTarget = '';
+            const result = await response.text();
+            console.log('掛斷結果:', result);
             
-            this.showMessage(`已掛斷分機 ${targetExtension} 的監聽/闖入`, 'success');
+            // 移除彈窗，直接刷新監聽列表
+            this.refreshMonitorList();
             
         } catch (error) {
             console.error('掛斷監聽失敗:', error);
-            this.showMessage('掛斷監聽失敗: ' + error.message, 'error');
-        }
-    }
-    
-    /**
-     * 恢復監聽按鈕
-     */
-    restoreMonitorButtons(buttonElement, targetExtension) {
-        if (buttonElement) {
-            const actionsDiv = buttonElement.parentElement;
-            
-            // 恢復原來的監聽和闖入按鈕
-            actionsDiv.innerHTML = `
-                <button class="action-btn monitor-btn" data-ext="${targetExtension}">監聽</button>
-                <button class="action-btn intrude-btn" data-ext="${targetExtension}">闖入</button>
-            `;
+            alert('掛斷監聽失敗: ' + error.message);
+        } finally {
+            // 重置處理狀態
+            this.isProcessingStopAll = false;
         }
     }
 
@@ -1734,6 +1750,11 @@ class AvayaPhoneComponent extends HTMLElement {
 
     // 綁定多線控制事件
     bindMultilineControlEvents() {
+        // 防止重複綁定
+        if (this.multilineEventsBound) {
+            return;
+        }
+        this.multilineEventsBound = true;
         // 綁定撥號按鈕事件
         const dialBtns = this.shadowRoot.querySelectorAll('.line-btn.dial-btn');
         dialBtns.forEach(btn => {
@@ -1786,9 +1807,9 @@ class AvayaPhoneComponent extends HTMLElement {
             });
         });
         
-        // 監聽面板按鈕事件委派 - 處理動態生成的按鈕
+        // 監聽面板按鈕事件委派 - 處理動態生成的按鈕（只綁定一次）
         const monitorWindow = this.shadowRoot.getElementById('monitorWindow');
-        if (monitorWindow) {
+        if (monitorWindow && !this.monitorWindowEventsBound) {
             monitorWindow.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -1802,11 +1823,12 @@ class AvayaPhoneComponent extends HTMLElement {
                 } else if (target.classList.contains('intrude-btn')) {
                     console.log('🔊 闖入按鈕被點擊，分機:', extension);
                     this.startBargeIn(extension, target);
-                } else if (target.classList.contains('hangup-monitor-btn')) {
-                    console.log('📞 掛斷監聽按鈕被點擊，分機:', extension);
-                    this.hangupMonitoring(extension, target);
+                } else if (target.id === 'stopAllMonitoringBtn') {
+                    console.log('🔇 掛斷所有監聽按鈕被點擊');
+                    this.stopAllMonitoring();
                 }
             });
+            this.monitorWindowEventsBound = true;
         }
 
         console.log('✅ 多線控制事件已綁定', {
@@ -2407,8 +2429,10 @@ class AvayaPhoneComponent extends HTMLElement {
             // 如果監聽視窗是打開的，就刷新它
             const monitorWindow = this.shadowRoot.getElementById('monitorWindow');
             if (monitorWindow && monitorWindow.style.display === 'block') {
-                console.log('[SSE] 監聽視窗已開啟，觸發列表刷新');
-                this.refreshMonitorList();
+                console.log('[SSE] 監聽視窗已開啟，1秒後觸發列表刷新');
+                setTimeout(() => {
+                    this.refreshMonitorList();
+                }, 1000); // 1秒延遲
             }
             
             // 更新監聽狀態顯示
@@ -2458,7 +2482,7 @@ class AvayaPhoneComponent extends HTMLElement {
             this.monitorSSETimeout = setTimeout(() => {
                 console.log('[SSE] 觸發監聽列表刷新');
                 this.refreshMonitorList();
-            }, 200); // 200ms 防抖延遲
+            }, 1000); // 1000ms (1秒) 延遲
         });
         
         // 監聽連接確認事件

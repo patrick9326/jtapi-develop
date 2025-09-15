@@ -4,10 +4,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import javax.telephony.*;
 import javax.telephony.callcontrol.*;
+import com.avaya.jtapi.tsapi.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.Date;
-import java.util.List;
-import java.util.ArrayList;
 import java.util.Map; // *** SSE-MODIFIED ***: 引入 Map
 import java.util.HashMap; // *** SSE-MODIFIED ***: 引入 HashMap
 
@@ -21,6 +20,10 @@ public class MonitorService {
     @Autowired
     private SseService sseService;
     
+    // 在 MonitorService.java 的頂部
+    @Autowired
+    private UnifiedPhoneService unifiedPhoneService;
+    
     /**
      * 監聽會話類
      */
@@ -33,6 +36,7 @@ public class MonitorService {
         public Call monitorCall;
         public Connection supervisorConnection;
         public Connection targetConnection;
+        public String originalRemoteParty; // 儲存監聽前的原始對方號碼
         
         public MonitorSession(String supervisor, String target, String type) {
             this.supervisorExtension = supervisor;
@@ -66,16 +70,13 @@ public class MonitorService {
     /**
      * 查詢可監聽的通話
      */
+    // 將 MonitorService.java 中整個 getAvailableCalls 方法替換成這個版本
     public String getAvailableCalls(String supervisorExtension) {
         try {
-            System.out.println("[MONITOR] 查詢可監聽的通話，監督者: " + supervisorExtension);
-            
             StringBuilder result = new StringBuilder("=== 可監聽的通話 ===\n");
             boolean foundCalls = false;
             
-            // 檢查所有活躍的分機連線
             var allConnections = phoneCallService.getAllExtensionConnections();
-            
             for (String extension : allConnections.keySet()) {
                 if (extension.equals(supervisorExtension)) {
                     continue; // 跳過監督者自己
@@ -85,23 +86,32 @@ public class MonitorService {
                     var conn = phoneCallService.getExtensionConnection(extension);
                     if (conn != null) {
                         var extensionConn = (PhoneCallService.ExtensionConnection) conn;
-                        
-                        // 檢查該分機是否有活躍通話
                         TerminalConnection[] termConnections = extensionConn.terminal.getTerminalConnections();
                         if (termConnections != null) {
                             for (TerminalConnection termConn : termConnections) {
                                 if (termConn.getState() == TerminalConnection.ACTIVE) {
-                                    
                                     foundCalls = true;
                                     Call call = termConn.getConnection().getCall();
-                                    Connection[] connections = call.getConnections();
+                                    
+                                    // 檢查是否已在監聽，優先使用儲存的原始對方號碼
+                                    MonitorSession existingSession = findSessionByTarget(extension);
+                                    String remoteParty = "未知";
+                                    
+                                    // *** 核心修改：優先使用監聽會話中儲存的原始對方號碼 ***
+                                    if (existingSession != null && existingSession.isActive && 
+                                        existingSession.originalRemoteParty != null) {
+                                        remoteParty = existingSession.originalRemoteParty;
+                                        System.out.println("[MONITOR] 使用儲存的原始對方號碼: " + remoteParty);
+                                    } else if (unifiedPhoneService != null) {
+                                        remoteParty = unifiedPhoneService.findRemoteParty(call, extension);
+                                        // 清理掉偵錯資訊，只留號碼
+                                        if (remoteParty != null && remoteParty.contains("[")) {
+                                            remoteParty = remoteParty.substring(0, remoteParty.indexOf("[")).trim();
+                                        }
+                                    }
                                     
                                     result.append("分機: ").append(extension).append("\n");
-                                    result.append("通話狀態: 通話中\n");
-                                    result.append("通話方數: ").append(connections.length).append("\n");
-                                    
-                                    // 檢查是否已在監聽
-                                    MonitorSession existingSession = findSessionByTarget(extension);
+                                    result.append("通話狀態: 通話中 ↔ ").append(remoteParty).append("\n"); // *** 修改此處 ***
                                     if (existingSession != null && existingSession.isActive) {
                                         result.append("監聽狀態: 已被 ").append(existingSession.supervisorExtension)
                                               .append(" 監聽 (").append(existingSession.getTypeDisplay()).append(")\n");
@@ -123,13 +133,9 @@ public class MonitorService {
                 result.append("目前沒有可監聽的通話\n");
             }
             
-            result.append("查詢時間: ").append(new Date());
-            
             return result.toString();
-            
         } catch (Exception e) {
             System.err.println("[MONITOR] 查詢可監聽通話失敗: " + e.getMessage());
-            e.printStackTrace();
             return "查詢可監聽通話失敗: " + e.getMessage();
         }
     }
@@ -162,6 +168,14 @@ public class MonitorService {
             //     return "錯誤：目標分機 " + targetExtension + " 目前沒有活躍通話";
             // }
             System.out.println("[MONITOR] 跳過通話狀態檢查，直接執行監聽");
+            
+            // 檢查是否已存在監聽會話，防止重複啟動
+            MonitorSession existingSession = monitorSessions.get(supervisorExtension);
+            if (existingSession != null && existingSession.isActive && 
+                existingSession.targetExtension.equals(targetExtension)) {
+                System.out.println("[MONITOR] ⚠️ 監聽會話已存在，跳過重複啟動: " + supervisorExtension + " -> " + targetExtension);
+                return "⚠️ 已經在監聽 " + targetExtension + "，無需重複啟動";
+            }
             
             // 建立監聽會話
             MonitorSession session = new MonitorSession(supervisorExtension, targetExtension, "SILENT");
@@ -527,56 +541,6 @@ public class MonitorService {
     // 輔助方法
     // ========================================
     
-    /**
-     * 檢查分機是否有活躍通話 - 改進版
-     */
-    private boolean checkActiveCall(String extension) {
-        try {
-            System.out.println("[MONITOR] 檢查分機 " + extension + " 的通話狀態");
-            
-            var conn = phoneCallService.getExtensionConnection(extension);
-            if (conn == null) {
-                System.out.println("[MONITOR] 分機 " + extension + " 連線不存在");
-                return false;
-            }
-            
-            var extensionConn = (PhoneCallService.ExtensionConnection) conn;
-            TerminalConnection[] termConnections = extensionConn.terminal.getTerminalConnections();
-            
-            if (termConnections != null) {
-                System.out.println("[MONITOR] 分機 " + extension + " 有 " + termConnections.length + " 個連線");
-                
-                for (TerminalConnection termConn : termConnections) {
-                    int state = termConn.getState();
-                    Connection connection = termConn.getConnection();
-                    Call call = connection.getCall();
-                    
-                    System.out.println("[MONITOR] 連線狀態: " + state + 
-                                     ", Connection 狀態: " + connection.getState() + 
-                                     ", Call 狀態: " + call.getState());
-                    
-                    // 檢查多種可能的通話狀態
-                    if (termConn.getState() == TerminalConnection.ACTIVE || 
-                        connection.getState() == Connection.CONNECTED ||
-                        connection.getState() == Connection.INPROGRESS ||
-                        call.getState() == Call.ACTIVE) {
-                        
-                        System.out.println("[MONITOR] 發現活躍通話在分機 " + extension);
-                        return true;
-                    }
-                }
-            } else {
-                System.out.println("[MONITOR] 分機 " + extension + " 沒有 TerminalConnection");
-            }
-            
-            System.out.println("[MONITOR] 分機 " + extension + " 沒有活躍通話");
-            return false;
-        } catch (Exception e) {
-            System.err.println("[MONITOR] 檢查通話狀態失敗: " + e.getMessage());
-            e.printStackTrace();
-            return false;
-        }
-    }
     
     /**
      * 根據目標分機找到監聽會話 - 從 Avaya Server 查詢實際狀態
@@ -646,88 +610,176 @@ public class MonitorService {
     }
     
     /**
-     * 執行靜默監聽 - 使用 Avaya Service Observe 代碼 767
+     * 執行靜默監聽 - 使用 Avaya JTAPI addParty 功能
      */
     private boolean executeSilentMonitor(String supervisorExtension, String targetExtension, MonitorSession session) {
         try {
-            System.out.println("[MONITOR] 執行 Service Observe: " + supervisorExtension + " 監聽 " + targetExtension);
+            System.out.println("[MONITOR_API] 執行 addParty 監聽: " + supervisorExtension + " 監聽 " + targetExtension);
             
             var supervisorConn = phoneCallService.getExtensionConnection(supervisorExtension);
-            if (supervisorConn == null) {
-                System.err.println("[MONITOR] 監督者分機 " + supervisorExtension + " 連線不存在");
+            if (supervisorConn == null) return false;
+            var supervisorExtConn = (PhoneCallService.ExtensionConnection) supervisorConn;
+            
+            // 找到目標分機的活躍通話
+            Call targetCall = findActiveCallForExtension(targetExtension);
+            if (targetCall == null) {
+                System.err.println("[MONITOR_API] ❌ 找不到目標分機 " + targetExtension + " 的活躍通話");
                 return false;
             }
             
-            var supervisorExtConn = (PhoneCallService.ExtensionConnection) supervisorConn;
+            // *** 重要：在監聽之前先獲取原始的對方號碼，避免被監聽者影響 ***
+            String originalRemoteParty = unifiedPhoneService.findRemoteParty(targetCall, targetExtension);
+            if (originalRemoteParty != null && originalRemoteParty.contains("[")) {
+                // 清理掉偵錯資訊，只留號碼
+                originalRemoteParty = originalRemoteParty.substring(0, originalRemoteParty.indexOf("[")).trim();
+            }
+            session.originalRemoteParty = originalRemoteParty;
+            System.out.println("[MONITOR_API] 儲存原始對方號碼: " + originalRemoteParty);
             
-            // 使用 Avaya Service Observe 功能代碼: #99 + 目標分機號碼
-            String serviceObserveCode = "#99" + targetExtension;
-            
-            System.out.println("[MONITOR] 執行 Service Observe 代碼: " + serviceObserveCode);
-            
-            // 建立通話來執行 Service Observe
-            Call observeCall = supervisorExtConn.provider.createCall();
-            observeCall.connect(supervisorExtConn.terminal, supervisorExtConn.address, serviceObserveCode);
-            
-            // 儲存通話資訊到會話中
-            session.monitorCall = observeCall;
-            
-            System.out.println("[MONITOR] Service Observe 指令 " + serviceObserveCode + " 已送出");
-            
-            // Avaya Service Observe 有特殊行為，指令送出後通常就是成功的
-            // 不依賴 JTAPI 的連線狀態檢查，因為實際測試證明功能正常
-            System.out.println("[MONITOR] Service Observe 監聽啟動成功");
-            return true;
-            
-        } catch (Exception e) {
-            System.err.println("[MONITOR] 執行 Service Observe 時發生異常，但實際測試顯示功能正常: " + e.getMessage());
-            e.printStackTrace();
-            
-            // 即使有異常，但實際測試證明監聽功能正常，所以當作成功
-            System.out.println("[MONITOR] 忽略異常，假設 Service Observe 成功");
-            return true;
-        }
-    }
-    
-    /**
-     * 執行闖入通話 - 使用 Avaya 闖入功能代碼 #98
-     */
-    private boolean executeBargeIn(String supervisorExtension, String targetExtension, MonitorSession session) {
-        try {
-            System.out.println("[MONITOR] 執行闖入通話: " + supervisorExtension + " 闖入 " + targetExtension);
-            
-            var supervisorConn = phoneCallService.getExtensionConnection(supervisorExtension);
-            if (supervisorConn == null) {
-                System.err.println("[MONITOR] 監督者分機 " + supervisorExtension + " 連線不存在");
+            // 使用 CallControlCall.addParty 進行監聽
+            if (targetCall instanceof CallControlCall) {
+                CallControlCall ccTargetCall = (CallControlCall) targetCall;
+                
+                System.out.println("[MONITOR_API] 使用 addParty 將監督者加入目標通話進行監聽");
+                
+                // 將監督者分機作為 Party 加入到目標通話中 (靜默模式)
+                Connection supervisorConnection = ccTargetCall.addParty(supervisorExtension);
+                
+                if (supervisorConnection != null) {
+                    session.monitorCall = targetCall;
+                    session.supervisorConnection = supervisorConnection;
+                    session.targetConnection = findConnectionForExtension(targetCall, targetExtension);
+                    
+                    System.out.println("[MONITOR_API] ✅ 靜默監聽已啟動：" + supervisorExtension + " -> " + targetExtension);
+                    return true;
+                } else {
+                    System.err.println("[MONITOR_API] ❌ addParty 回傳 null");
+                    return false;
+                }
+                
+            } else {
+                System.err.println("[MONITOR_API] ❌ 目標通話不支援 CallControlCall，無法使用 addParty");
                 return false;
             }
             
-            var supervisorExtConn = (PhoneCallService.ExtensionConnection) supervisorConn;
-            
-            // 使用 Avaya 闖入功能代碼: #98 + 目標分機號碼
-            String bargeInCode = "#98" + targetExtension;
-            
-            System.out.println("[MONITOR] 執行闖入代碼: " + bargeInCode);
-            
-            // 建立通話來執行闖入
-            Call bargeCall = supervisorExtConn.provider.createCall();
-            bargeCall.connect(supervisorExtConn.terminal, supervisorExtConn.address, bargeInCode);
-            
-            // 儲存通話資訊到會話中
-            session.monitorCall = bargeCall;
-            
-            System.out.println("[MONITOR] 闖入指令 " + bargeInCode + " 已送出");
-            
-            // 跟監聽一樣，Avaya 闖入功能指令送出後就假設成功
-            System.out.println("[MONITOR] 闖入通話啟動成功");
-            return true;
-            
         } catch (Exception e) {
-            System.err.println("[MONITOR] 執行闖入通話失敗: " + e.getMessage());
+            System.err.println("[MONITOR_API] 執行 addParty 監聽失敗: " + e.getMessage());
             e.printStackTrace();
             return false;
         }
     }
+    
+    
+    /**
+     * 執行闖入通話 - 使用 Avaya JTAPI addParty 功能
+     */
+    private boolean executeBargeIn(String supervisorExtension, String targetExtension, MonitorSession session) {
+        try {
+            System.out.println("[MONITOR_API] 執行 addParty 闖入: " + supervisorExtension + " -> " + targetExtension);
+            
+            var supervisorConn = phoneCallService.getExtensionConnection(supervisorExtension);
+            if (supervisorConn == null) return false;
+            var supervisorExtConn = (PhoneCallService.ExtensionConnection) supervisorConn;
+            
+            // 找到目標分機正在進行的通話
+            Call targetCall = findActiveCallForExtension(targetExtension);
+            if (targetCall == null) {
+                System.err.println("[MONITOR_API] 找不到目標分機 " + targetExtension + " 的活躍通話");
+                return false;
+            }
+            
+            // *** 重要：在闖入之前先獲取原始的對方號碼，避免被監聽者影響 ***
+            String originalRemoteParty = unifiedPhoneService.findRemoteParty(targetCall, targetExtension);
+            if (originalRemoteParty != null && originalRemoteParty.contains("[")) {
+                // 清理掉偵錯資訊，只留號碼
+                originalRemoteParty = originalRemoteParty.substring(0, originalRemoteParty.indexOf("[")).trim();
+            }
+            session.originalRemoteParty = originalRemoteParty;
+            System.out.println("[MONITOR_API] 儲存原始對方號碼: " + originalRemoteParty);
+            
+            // 使用 CallControlCall.addParty 進行闖入
+            if (targetCall instanceof CallControlCall) {
+                CallControlCall ccTargetCall = (CallControlCall) targetCall;
+                
+                System.out.println("[MONITOR_API] 使用 addParty 將監督者加入目標通話進行闖入");
+                
+                // 將監督者分機作為 Party 加入到目標通話中 (闖入模式 - 所有人都能聽到)
+                Connection supervisorConnection = ccTargetCall.addParty(supervisorExtension);
+                
+                if (supervisorConnection != null) {
+                    session.monitorCall = targetCall;
+                    session.supervisorConnection = supervisorConnection;
+                    session.targetConnection = findConnectionForExtension(targetCall, targetExtension);
+                    
+                    System.out.println("[MONITOR_API] ✅ 通話闖入已啟動：" + supervisorExtension + " -> " + targetExtension);
+                    return true;
+                } else {
+                    System.err.println("[MONITOR_API] ❌ addParty 回傳 null");
+                    return false;
+                }
+                
+            } else {
+                System.err.println("[MONITOR_API] ❌ 目標通話不支援 CallControlCall，無法使用 addParty");
+                return false;
+            }
+            
+        } catch (Exception e) {
+            System.err.println("[MONITOR_API] 執行 addParty 闖入失敗: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+    
+    /**
+     * 尋找指定分機在通話中的連接
+     */
+    private Connection findConnectionForExtension(Call call, String extension) {
+        try {
+            Connection[] connections = call.getConnections();
+            if (connections != null) {
+                for (Connection conn : connections) {
+                    Address addr = conn.getAddress();
+                    if (addr != null && extension.equals(addr.getName())) {
+                        return conn;
+                    }
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            System.err.println("[MONITOR] 尋找分機連接失敗: " + e.getMessage());
+            return null;
+        }
+    }
+    
+    /**
+     * 尋找指定分機的活躍通話
+     */
+    private Call findActiveCallForExtension(String extension) {
+        try {
+            var extConn = phoneCallService.getExtensionConnection(extension);
+            if (extConn == null) {
+                return null;
+            }
+            
+            var extensionConn = (PhoneCallService.ExtensionConnection) extConn;
+            TerminalConnection[] termConnections = extensionConn.terminal.getTerminalConnections();
+            
+            if (termConnections != null) {
+                for (TerminalConnection termConn : termConnections) {
+                    if (termConn.getState() == TerminalConnection.ACTIVE) {
+                        return termConn.getConnection().getCall();
+                    }
+                }
+            }
+            
+            return null;
+            
+        } catch (Exception e) {
+            System.err.println("[MONITOR] 尋找活躍通話失敗: " + e.getMessage());
+            return null;
+        }
+    }
+    
     
     /**
      * 掛斷監聽/闖入通話
@@ -824,7 +876,7 @@ public class MonitorService {
     }
     
     /**
-     * 執行停止監聽（簡化版）
+     * 執行停止監聽（改進版 - 支援 Lucent 擴充功能）
      */
     private boolean executeStopMonitoring(String supervisorExtension) {
         try {
@@ -838,19 +890,79 @@ public class MonitorService {
             
             var supervisorExtConn = (PhoneCallService.ExtensionConnection) supervisorConn;
             
-            // 嘗試掛斷所有通話來停止監聽
+            // 優先嘗試使用 Lucent 擴充功能來正確停止監聽
+            try {
+                if (supervisorExtConn.terminal instanceof LucentTerminal) {
+                    LucentTerminal lucentTerminal = (LucentTerminal) supervisorExtConn.terminal;
+                    System.out.println("[MONITOR] 使用 LucentTerminal 停止監聽");
+                    
+                    // 對於 Lucent 終端，我們需要更精確地處理監聽連線
+                    TerminalConnection[] termConnections = lucentTerminal.getTerminalConnections();
+                    if (termConnections != null) {
+                        for (TerminalConnection termConn : termConnections) {
+                            try {
+                                Connection conn = termConn.getConnection();
+                                Call call = conn.getCall();
+                                
+                                // 檢查是否為監聽通話（通常有特定特徵）
+                                if (isMonitoringCall(call)) {
+                                    System.out.println("[MONITOR] 發現監聽通話，正在停止...");
+                                    
+                                    // 對於 LucentConnection，使用適當的斷開方式
+                                    if (conn instanceof LucentConnection) {
+                                        LucentConnection lucentConn = (LucentConnection) conn;
+                                        lucentConn.disconnect();
+                                        System.out.println("[MONITOR] 使用 LucentConnection.disconnect() 停止監聽");
+                                    } else {
+                                        conn.disconnect();
+                                        System.out.println("[MONITOR] 使用標準 disconnect() 停止監聽");
+                                    }
+                                    
+                                    return true; // 找到並停止監聽後立即返回
+                                }
+                            } catch (Exception connEx) {
+                                System.err.println("[MONITOR] 處理個別連線時發生錯誤: " + connEx.getMessage());
+                                // 繼續處理其他連線
+                            }
+                        }
+                    }
+                    
+                    System.out.println("[MONITOR] 沒有發現活躍的監聽連線");
+                    return true;
+                    
+                } else {
+                    System.out.println("[MONITOR] 不是 LucentTerminal，使用標準方式停止監聽");
+                }
+                
+            } catch (ClassCastException e) {
+                System.err.println("[MONITOR] Lucent 介面轉換失敗，使用標準方式: " + e.getMessage());
+            }
+            
+            // 回退到標準方式：嘗試掛斷所有通話來停止監聽
             TerminalConnection[] termConnections = supervisorExtConn.terminal.getTerminalConnections();
             if (termConnections != null) {
+                boolean foundMonitoringCall = false;
                 for (TerminalConnection termConn : termConnections) {
                     try {
                         Connection conn = termConn.getConnection();
                         if (conn.getState() != Connection.DISCONNECTED) {
-                            conn.disconnect();
-                            System.out.println("[MONITOR] 斷開連線以停止監聽");
+                            Call call = conn.getCall();
+                            
+                            // 檢查是否可能是監聽通話
+                            if (isMonitoringCall(call)) {
+                                conn.disconnect();
+                                foundMonitoringCall = true;
+                                System.out.println("[MONITOR] 斷開可能的監聽連線");
+                            }
                         }
                     } catch (Exception e) {
                         // 忽略個別連線斷開的錯誤
+                        System.err.println("[MONITOR] 斷開連線時發生錯誤: " + e.getMessage());
                     }
+                }
+                
+                if (!foundMonitoringCall) {
+                    System.out.println("[MONITOR] 沒有發現監聽連線，可能已經停止");
                 }
             }
             
@@ -865,28 +977,39 @@ public class MonitorService {
     }
     
     /**
-     * 停止監聽會話（保留供其他地方使用）
+     * 判斷是否為監聽通話
+     * 監聽通話通常有以下特徵：
+     * 1. 通話參與者數量大於 1
+     * 2. 可能包含特定的連線狀態
      */
-    private boolean stopMonitorSession(MonitorSession session) {
+    private boolean isMonitoringCall(Call call) {
         try {
-            // 斷開監聽連線
-            if (session.monitorCall != null) {
-                Connection[] connections = session.monitorCall.getConnections();
-                for (Connection conn : connections) {
-                    if (conn.getState() != Connection.DISCONNECTED) {
-                        conn.disconnect();
-                    }
-                }
+            if (call == null) {
+                return false;
             }
             
-            System.out.println("[MONITOR] 監聽會話已停止");
-            return true;
+            Connection[] connections = call.getConnections();
+            if (connections == null || connections.length <= 1) {
+                return false; // 監聽通話通常涉及多個參與者
+            }
+            
+            // 檢查是否有 Lucent 特定的監聽標識
+            if (call instanceof LucentCall) {
+                LucentCall lucentCall = (LucentCall) call;
+                // 這裡可以添加更多 Lucent 特定的檢查
+                // 例如檢查 CallInfo 或其他監聽相關屬性
+                return true; // 暫時假設多參與者的 LucentCall 可能是監聽
+            }
+            
+            // 基本檢查：多參與者通話可能是監聽
+            return connections.length > 1;
             
         } catch (Exception e) {
-            System.err.println("[MONITOR] 停止監聽會話失敗: " + e.getMessage());
+            System.err.println("[MONITOR] 檢查監聽通話時發生錯誤: " + e.getMessage());
             return false;
         }
     }
+    
     
     /**
      * 廣播監聽事件給所有相關分機
@@ -902,6 +1025,26 @@ public class MonitorService {
             } catch (Exception e) {
                 System.err.println("[MONITOR] 向分機 " + ext + " 廣播事件失敗: " + e.getMessage());
             }
+        }
+    }
+    
+    /**
+     * 獲取監聽會話的原始對方號碼
+     */
+    public String getOriginalRemoteParty(String targetExtension) {
+        try {
+            // 檢查是否有針對該目標分機的監聽會話
+            for (MonitorSession session : monitorSessions.values()) {
+                if (targetExtension.equals(session.targetExtension) && 
+                    session.isActive && 
+                    session.originalRemoteParty != null) {
+                    return session.originalRemoteParty;
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            System.err.println("[MONITOR] 獲取原始對方號碼失敗: " + e.getMessage());
+            return null;
         }
     }
 }

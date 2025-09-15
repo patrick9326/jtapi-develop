@@ -939,7 +939,11 @@ public class UnifiedPhoneService {
                             
                             // 找到對方號碼 - 使用修正後的邏輯過濾 Connection ID
                             String remoteParty = findRemoteParty(call, extension);
-                            if (!"未知".equals(remoteParty)) {
+                            
+                            // *** 修改：處理 null 值（幽靈通話） ***
+                            if (remoteParty == null) {
+                                result.append(" ⚠️ [監聽殘留]");
+                            } else if (!"未知".equals(remoteParty)) {
                                 result.append(" ↔ ").append(remoteParty);
                             } else {
                                 // 如果 findRemoteParty 找不到，使用原來的邏輯作為備選
@@ -1384,7 +1388,7 @@ public class UnifiedPhoneService {
                 boolean isIncoming = determineCallDirection(call, extension);
                 String remoteParty = findRemoteParty(call, extension);
                 debug.append("判斷結果: ").append(isIncoming ? "來電" : "撥出")
-                      .append(" 對方: ").append(remoteParty).append("\n");
+                      .append(" 對方: ").append(remoteParty != null ? remoteParty : "[幽靈通話]").append("\n");
             }
             
         } catch (Exception e) {
@@ -1500,6 +1504,12 @@ public class UnifiedPhoneService {
                             Call incomingCall = termConn.getConnection().getCall();
                             String remoteParty = findRemoteParty(incomingCall, extension);
                             
+                            // *** 檢查是否為幽靈通話 ***
+                            if (remoteParty == null) {
+                                System.out.println("[UNIFIED_PHONE V12] 跳過幽靈來電");
+                                continue; // 跳過幽靈通話
+                            }
+                            
                             String lineId = phone.generateLineId();
                             PhoneLine newLine = new PhoneLine(lineId, incomingCall, remoteParty, true);
                             phone.lines.add(newLine);
@@ -1525,66 +1535,159 @@ public class UnifiedPhoneService {
         try {
             var conn = phoneCallService.getExtensionConnection(extension);
             if (conn == null) return;
-
             var extensionConn = (PhoneCallService.ExtensionConnection) conn;
             if (extensionConn.terminal == null) return;
-
             TerminalConnection[] termConnections = extensionConn.terminal.getTerminalConnections();
             if (termConnections == null) return;
             
-            // 創建一個集合，用於追蹤當前所有活躍的 Call 物件
-            java.util.Set<Call> activeCallsOnServer = new java.util.HashSet<>();
-
-            // 第一輪遍歷：更新現有線路，並收集所有活躍的 Call
+            // --- 核心修正邏輯 V3 ---
+            java.util.Set<Call> activeAndValidCalls = new java.util.HashSet<>();
+            
+            // 步驟 1: 遍歷所有 Server 上的連線，找出所有有效的 Call
             for (TerminalConnection termConn : termConnections) {
-                if (termConn.getState() == TerminalConnection.DROPPED) {
-                    continue; // 跳過已斷開的連線
+                if (termConn == null || termConn.getState() == TerminalConnection.DROPPED) {
+                    continue;
                 }
-                
                 Call currentCall = termConn.getConnection().getCall();
                 if (currentCall == null) continue;
-
-                activeCallsOnServer.add(currentCall);
-
-                // *** 核心邏輯修正：用 Call 物件來尋找匹配的線路 ***
-                PhoneLine existingLine = phone.lines.stream()
-                    .filter(line -> currentCall.equals(line.call))
-                    .findFirst()
-                    .orElse(null);
-
-                LineState actualState = mapTerminalConnectionToLineState(termConn);
-
-                if (existingLine != null) {
-                    // 如果找到了匹配的線路，只更新其狀態
-                    if (existingLine.state != actualState) {
-                        System.out.println("[UNIFIED_PHONE V12] 狀態更新: 線路 " + existingLine.lineId + 
-                                         " 從 " + existingLine.state + " -> " + actualState);
-                        existingLine.state = actualState;
+                
+                try {
+                    Connection[] connections = currentCall.getConnections();
+                    if (connections == null) continue;
+                    
+                    int activeConnectionCount = 0;
+                    for (Connection c : connections) {
+                        if (c.getState() == Connection.CONNECTED || 
+                            c.getState() == Connection.INPROGRESS || 
+                            c.getState() == Connection.ALERTING) {
+                            activeConnectionCount++;
+                        }
                     }
-                } else {
-                    // 如果沒找到，這就是一個全新的通話，創建新線路
-                    String remoteParty = findRemoteParty(currentCall, extension);
-                    boolean isIncoming = determineCallDirection(currentCall, extension);
-                    String lineId = phone.generateLineId();
-
-                    PhoneLine importedLine = new PhoneLine(lineId, currentCall, remoteParty, isIncoming);
-                    importedLine.state = actualState;
-                    phone.lines.add(importedLine);
-                    System.out.println("[UNIFIED_PHONE V12] 導入新線路: " + lineId + " 對方: " + remoteParty + " 狀態: " + actualState);
+                    
+                    // 只有活躍連線數大於等於 2 的才是有效通話
+                    if (activeConnectionCount >= 2) {
+                        activeAndValidCalls.add(currentCall);
+                    } else {
+                        System.out.println("[GHOST_CALL_FILTER V3] 過濾掉無效 Call (活躍連線: " + activeConnectionCount + ")");
+                    }
+                } catch (Exception e) {
+                    System.err.println("[GHOST_CALL_FILTER V3] 檢查 Call 時出錯: " + e.getMessage());
                 }
             }
-
-            // 第二輪遍歷：移除在 Server 端已經不存在的線路
-            phone.lines.removeIf(line -> !activeCallsOnServer.contains(line.call));
-
-            // 最後，重新校準活躍線路
+            
+            // 步驟 2: 根據有效的 Call 列表，清理本地 phone.lines 中所有無效或已結束的線路
+            phone.lines.removeIf(line -> !activeAndValidCalls.contains(line.call));
+            
+            // 步驟 3: 遍歷所有有效的 Call，更新現有線路狀態或導入新線路
+            for (Call validCall : activeAndValidCalls) {
+                PhoneLine existingLine = phone.lines.stream()
+                    .filter(line -> validCall.equals(line.call))
+                    .findFirst()
+                    .orElse(null);
+                
+                // 找到這個 Call 對應的 TerminalConnection 來確定狀態
+                TerminalConnection relevantTermConn = findTerminalConnectionForCall(termConnections, validCall);
+                if (relevantTermConn == null) continue;
+                
+                LineState actualState = mapTerminalConnectionToLineState(relevantTermConn);
+                
+                if (existingLine == null) {
+                    // 這是全新的有效通話，導入它
+                    String remoteParty = findRemoteParty(validCall, extension);
+                    boolean isIncoming = determineCallDirection(validCall, extension);
+                    String lineId = phone.generateLineId();
+                    PhoneLine importedLine = new PhoneLine(lineId, validCall, remoteParty, isIncoming);
+                    importedLine.state = actualState;
+                    phone.lines.add(importedLine);
+                    System.out.println("[UNIFIED_PHONE V3] 導入新線路: " + lineId + " 對方: " + remoteParty + " 狀態: " + actualState);
+                } else {
+                    // 這是已存在的有效通話，更新其狀態
+                    if (existingLine.state != actualState) {
+                        System.out.println("[UNIFIED_PHONE V3] 狀態更新: 線路 " + existingLine.lineId + " 從 " + existingLine.state + " -> " + actualState);
+                        existingLine.state = actualState;
+                    }
+                }
+            }
+            
             recalculateActiveLine(phone);
             
-            // 觸發一次全局狀態同步事件，通知前端更新
-            sseService.sendEvent(extension, "phone_event", Map.of("action", "full_sync", "message", "Phone state synchronized"));
+            // *** V3 改進：狀態同步後觸發 SSE 事件，通知監聽面板更新 ***
+            try {
+                Map<String, Object> eventData = new HashMap<>();
+                eventData.put("extension", extension);
+                eventData.put("eventType", "STATUS_SYNC");
+                eventData.put("message", "分機狀態已同步 (V3 幽靈通話過濾)");
+                eventData.put("lineCount", phone.lines.size());
+                eventData.put("timestamp", System.currentTimeMillis());
+                
+                // 發送給該分機本身
+                sseService.sendEvent(extension, "phone_event", eventData);
+                
+                // *** 關鍵：同時通知所有監聽者 ***
+                notifyMonitoringExtensions(extension, "target_status_change", "分機狀態已同步 (V3 幽靈通話過濾)");
+                
+                System.out.println("[UNIFIED_PHONE V3] 已觸發 SSE 事件通知監聽面板");
+            } catch (Exception sseError) {
+                System.err.println("[UNIFIED_PHONE V3] SSE 事件發送失敗: " + sseError.getMessage());
+            }
 
         } catch (Exception e) {
             System.err.println("[UNIFIED_PHONE V12] 檢測現有通話失敗: " + e.getMessage());
+        }
+    }
+    
+    /**
+     * *** 修正：檢查通話是否有足夠的活躍連線 ***
+     * 判斷條件：計算 CONNECTED 或 ACTIVE 狀態的連線數量
+     * 如果活躍連線數量小於 2，視為無效的殘留通話或幽靈通話
+     */
+    private boolean hasInsufficientActiveConnections(Call call) {
+        try {
+            if (call == null) {
+                return true; // null call 視為無效
+            }
+            
+            Connection[] connections = call.getConnections();
+            if (connections == null) {
+                return true; // 無連線的 call 視為無效
+            }
+            
+            int activeConnectionCount = 0;
+            
+            for (Connection connection : connections) {
+                if (connection == null) {
+                    continue;
+                }
+                
+                try {
+                    int state = connection.getState();
+                    // 計算活躍連線：CONNECTED 或 INPROGRESS (通話進行中)
+                    if (state == Connection.CONNECTED || state == Connection.INPROGRESS) {
+                        activeConnectionCount++;
+                        System.out.println("[UNIFIED_PHONE V12] 活躍連線: " + 
+                                         connection.getAddress().getName() + 
+                                         " 狀態: " + getConnectionStateName(state));
+                    }
+                } catch (Exception e) {
+                    System.err.println("[UNIFIED_PHONE V12] 檢查連線狀態失敗: " + e.getMessage());
+                }
+            }
+            
+            boolean isInsufficient = activeConnectionCount < 2;
+            
+            if (isInsufficient) {
+                System.out.println("[UNIFIED_PHONE V12] 活躍連線不足: " + activeConnectionCount + 
+                                 "/2，視為無效通話，Call=" + call);
+            } else {
+                System.out.println("[UNIFIED_PHONE V12] 活躍連線充足: " + activeConnectionCount + 
+                                 "，視為有效通話");
+            }
+            
+            return isInsufficient;
+            
+        } catch (Exception e) {
+            System.err.println("[UNIFIED_PHONE V12] 檢查活躍連線時發生錯誤: " + e.getMessage());
+            return false; // 發生錯誤時保守處理，不過濾
         }
     }
     
@@ -2079,7 +2182,7 @@ public class UnifiedPhoneService {
      * 根據通話對象和本地分機號，找到遠端分機號
      * *** 最終偵測版 V12 - 使用 Java 反射機制列出 OriginalCallInfo 的所有可用方法 ***
      */
-    private String findRemoteParty(Call call, String localExtension) {
+    public String findRemoteParty(Call call, String localExtension) {
         StringBuilder debugInfo = new StringBuilder();
         String fallbackNumber = "未知(分析中)"; // 設定一個備用號碼
 
@@ -2282,13 +2385,15 @@ public class UnifiedPhoneService {
                 debugInfo.append("|GhostCheck:ERROR");
             }
             
+            // *** 修改：對於幽靈通話直接返回 null ***
+            if (isGhostCall) {
+                System.out.println("[findRemoteParty V12] 檢測到幽靈通話，返回 null: " + localExtension);
+                return null; // 幽靈通話返回 null，讓上層邏輯處理
+            }
+            
             // 如果還是找不到，就返回 debug 信息
             if ("未知(分析中)".equals(fallbackNumber)) {
-                if (isGhostCall) {
-                    return "⚠️幽靈通話[DEBUG]" + debugInfo.toString();
-                } else {
-                    return debugInfo.toString();
-                }
+                return debugInfo.toString();
             } else {
                 // 即使找到號碼，也可以選擇顯示部分狀態信息 (可根據需要調整)
                 String callStateStr = "";
@@ -2302,11 +2407,6 @@ public class UnifiedPhoneService {
                     }
                 } catch (Exception e) {
                     callStateStr = "ERROR";
-                }
-                
-                // 使用前面已經檢查過的 isGhostCall 變數
-                if (isGhostCall) {
-                    return "⚠️幽靈通話[只有本地:" + localExtension + "][CallState:" + callStateStr + "]";
                 }
                 
                 // 選項1: 只返回號碼 (原本行為)
@@ -2724,5 +2824,20 @@ public class UnifiedPhoneService {
                 System.err.println("[MONITOR_LIST_UPDATE] 通知監聽者失敗: " + e.getMessage());
             }
         }
+    }
+    
+    /**
+     * 在 UnifiedPhoneService.java 類別的底部新增此方法
+     */
+    private TerminalConnection findTerminalConnectionForCall(TerminalConnection[] termConnections, Call call) {
+        if (termConnections == null || call == null) {
+            return null;
+        }
+        for (TerminalConnection tc : termConnections) {
+            if (tc != null && call.equals(tc.getConnection().getCall())) {
+                return tc;
+            }
+        }
+        return null;
     }
 }

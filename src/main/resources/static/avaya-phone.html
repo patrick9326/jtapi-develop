@@ -697,6 +697,13 @@
     </div>
 
     <div class="monitor-window" id="monitorWindow">
+        <!-- 監聽面板頂部控制區 -->
+        <div class="monitor-header" style="padding: 10px; border-bottom: 1px solid #ddd; background: #f8f9fa;">
+            <button class="control-btn" id="stopAllMonitoringBtn" onclick="stopAllMonitoring()" 
+                    style="background: #dc3545; color: white; width: 100%; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px;">
+                🔇 掛斷所有監聽
+            </button>
+        </div>
 
         <ul class="extension-list" id="extensionList">
             <!-- 監聽列表將動態載入 -->
@@ -1438,17 +1445,277 @@ function stopHeartbeat() {
         }
 
 
+        // ========================================
+        // 新版監聽面板功能 - 整合 V3 幽靈通話過濾 + SSE 控制
+        // ========================================
+        
+        let monitorPanelOpen = false;
+        
         async function toggleMonitor() {
-            // 通知主頁面顯示監聽視窗
-            window.parent.postMessage({
-                type: 'show-monitor-window'
-            }, '*');
+            const panel = document.getElementById('monitorPanel');
+            
+            if (!monitorPanelOpen) {
+                // 開啟監聽面板
+                await openMonitorPanel();
+            } else {
+                // 關閉監聽面板
+                closeMonitorPanel();
+            }
+        }
+        
+        async function openMonitorPanel() {
+            try {
+                console.log('🎧 開啟監聽面板...');
+                
+                // 1. 創建監聽面板 UI
+                createMonitorPanelUI();
+                
+                // 2. 初始載入監聽列表
+                await refreshMonitorListV3();
+                
+                // 3. 標記監聽面板為開啟狀態 (讓現有的 SSE 事件能觸發更新)
+                monitorPanelOpen = true;
+                
+                console.log('✅ 監聽面板已開啟，將通過現有 SSE 事件自動更新');
+                
+            } catch (error) {
+                console.error('❌ 開啟監聽面板失敗:', error);
+                alert('開啟監聽面板失敗: ' + error.message);
+            }
+        }
+        
+        function closeMonitorPanel() {
+            console.log('🎧 關閉監聽面板...');
+            
+            // 1. 隱藏面板
+            const panel = document.getElementById('monitorPanel');
+            if (panel) {
+                panel.style.display = 'none';
+            }
+            
+            // 2. 標記監聽面板為關閉狀態 (停止響應 SSE 事件)
+            monitorPanelOpen = false;
+            
+            console.log('✅ 監聽面板已關閉，不再響應 SSE 事件');
+        }
+        
+        function createMonitorPanelUI() {
+            let panel = document.getElementById('monitorPanel');
+            if (!panel) {
+                panel = document.createElement('div');
+                panel.id = 'monitorPanel';
+                document.body.appendChild(panel);
+            }
+            
+            panel.style.cssText = `
+                position: fixed;
+                top: 80px;
+                right: 20px;
+                width: 400px;
+                max-height: 600px;
+                background: white;
+                border-radius: 10px;
+                box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+                z-index: 2000;
+                display: block;
+                overflow: hidden;
+            `;
+            
+            panel.innerHTML = `
+                <div style="padding: 20px; border-bottom: 1px solid #eee;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <h3 style="margin: 0; color: #333;">🎧 監聽面板</h3>
+                        <button onclick="closeMonitorPanel()" style="background: none; border: none; font-size: 20px; cursor: pointer; color: #666;">&times;</button>
+                    </div>
+                    <p style="margin: 10px 0 0 0; color: #666; font-size: 14px;">監聽 DB 中設定的分機通話</p>
+                </div>
+                <div id="monitorListContainer" style="max-height: 400px; overflow-y: auto;">
+                    <ul id="monitorExtensionList" style="list-style: none; padding: 0; margin: 0;">
+                        <li style="padding: 20px; text-align: center; color: #666;">
+                            <div style="margin-bottom: 10px;">🔄</div>
+                            載入中...
+                        </li>
+                    </ul>
+                </div>
+            `;
+        }
+        
+        async function refreshMonitorListV3() {
+            try {
+                const listElement = document.getElementById('monitorExtensionList');
+                if (!listElement) {
+                    console.warn('監聽列表元素不存在，停止刷新');
+                    return;
+                }
+                
+                console.log('🔄 刷新監聽列表 (V3 版本)...');
+                
+                // 使用改進的監聽 API (整合 V3 幽靈通話過濾)
+                const response = await fetch(\`/api/monitor/extensions-status?supervisorId=\${currentAgentNumber}\`, { 
+                    method: 'POST' 
+                });
+                const monitorData = await response.json();
+                
+                console.log('[Monitor V3] API 響應:', monitorData);
+                
+                if (!monitorData.success) {
+                    listElement.innerHTML = '<li style="padding: 20px; text-align: center; color: #dc3545;">❌ 獲取狀態失敗</li>';
+                    return;
+                }
+                
+                const extensionsInCall = monitorData.extensionsInCall || [];
+                
+                if (extensionsInCall.length === 0) {
+                    listElement.innerHTML = '<li style="padding: 20px; text-align: center; color: #666;">📵 目前沒有進行中的通話可監聽</li>';
+                    return;
+                }
+                
+                // 生成監聽列表 HTML
+                let html = '';
+                for (const extInfo of extensionsInCall) {
+                    const ext = extInfo.extension;
+                    const statusText = extInfo.status; // 已包含對方號碼: "通話中 ↔ 1001"
+                    const statusClass = extInfo.statusClass;
+                    const remoteParty = extInfo.remoteParty || '未知';
+                    
+                    console.log(\`📊 [V3] 分機 \${ext} 狀態: \${statusText}, 對方: \${remoteParty}\`);
+                    
+                    // *** V3 改進：藍色高亮對方號碼 ***
+                    let displayStatus = statusText;
+                    if (statusText && statusText.includes('↔')) {
+                        const parts = statusText.split('↔');
+                        const statusPart = parts[0].trim();
+                        const remotePartyPart = parts[1].trim();
+                        displayStatus = \`\${statusPart} <span style="color: #007bff; font-weight: bold;">↔ \${remotePartyPart}</span>\`;
+                    }
+                    
+                    const statusColor = statusClass === 'active' ? '#28a745' : 
+                                      statusClass === 'hold' ? '#fd7e14' : '#6c757d';
+                    
+                    html += \`
+                        <li style="padding: 15px; border-bottom: 1px solid #f0f0f0;">
+                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                                <div style="flex: 1;">
+                                    <div style="font-weight: bold; margin-bottom: 5px;">📞 分機 \${ext}</div>
+                                    <div style="color: \${statusColor}; font-size: 14px;">\${displayStatus}</div>
+                                </div>
+                                <div style="display: flex; gap: 8px;">
+                                    <button class="monitor-action-btn" onclick="startMonitoringV3('\${ext}')" 
+                                            style="background: #17a2b8; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 12px;">監聽</button>
+                                    <button class="monitor-action-btn" onclick="startBargeInV3('\${ext}')" 
+                                            style="background: #dc3545; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 12px;">闖入</button>
+                                </div>
+                            </div>
+                        </li>
+                    \`;
+                }
+                
+                listElement.innerHTML = html;
+                
+            } catch (error) {
+                console.error('❌ 刷新監聽列表失敗:', error);
+                const listElement = document.getElementById('monitorExtensionList');
+                if (listElement) {
+                    listElement.innerHTML = '<li style="padding: 20px; text-align: center; color: #dc3545;">❌ 載入失敗</li>';
+                }
+            }
+        }
+        
+        
+        async function startMonitoringV3(targetExtension) {
+            try {
+                // 防抖動：檢查是否已在處理監聽操作
+                if (window.isProcessingMonitorV3) {
+                    console.log('⚠️ [V3] 監聽操作正在處理中，跳過重複請求');
+                    return;
+                }
+                
+                window.isProcessingMonitorV3 = true;
+                console.log(\`🔍 [V3] 開始監聽分機 \${targetExtension}...\`);
+                
+                const response = await fetch(\`/api/monitor/start?supervisorExtension=\${currentExtension}&targetExtension=\${targetExtension}\`, {
+                    method: 'POST'
+                });
+                
+                const result = await response.text();
+                console.log('[V3] 監聽結果:', result);
+                
+                // 移除彈窗，直接刷新監聽列表
+                await refreshMonitorListV3();
+                
+            } catch (error) {
+                console.error('[V3] 啟動監聽失敗:', error);
+                alert('啟動監聽失敗: ' + error.message);
+            } finally {
+                // 重置處理狀態
+                window.isProcessingMonitorV3 = false;
+            }
+        }
+        
+        async function startBargeInV3(targetExtension) {
+            try {
+                // 防抖動：檢查是否已在處理闖入操作
+                if (window.isProcessingBargeV3) {
+                    console.log('⚠️ [V3] 闖入操作正在處理中，跳過重複請求');
+                    return;
+                }
+                
+                window.isProcessingBargeV3 = true;
+                console.log(\`🔊 [V3] 開始闖入分機 \${targetExtension}...\`);
+                
+                const response = await fetch(\`/api/monitor/barge-in?supervisorExtension=\${currentExtension}&targetExtension=\${targetExtension}\`, {
+                    method: 'POST'
+                });
+                
+                const result = await response.text();
+                console.log('[V3] 闖入結果:', result);
+                
+                // 移除彈窗，直接刷新監聽列表
+                await refreshMonitorListV3();
+                
+            } catch (error) {
+                console.error('[V3] 啟動闖入失敗:', error);
+                alert('啟動闖入失敗: ' + error.message);
+            } finally {
+                // 重置處理狀態
+                window.isProcessingBargeV3 = false;
+            }
         }
 
         async function openMonitor() {
             document.getElementById('monitorWindow').style.display = 'block';
             document.getElementById('monitorStatus').style.display = 'block';
             await refreshMonitorList();
+        }
+        
+        async function stopAllMonitoring() {
+            try {
+                // 防抖動檢查
+                if (window.isProcessingStopAll) {
+                    console.log('⚠️ 掛斷操作正在處理中，跳過重複請求');
+                    return;
+                }
+                
+                window.isProcessingStopAll = true;
+                console.log('🔇 開始掛斷所有監聽...');
+                
+                const response = await fetch(`/api/monitor/stop?supervisorExtension=${currentExtension}`, {
+                    method: 'POST'
+                });
+                
+                const result = await response.text();
+                console.log('掛斷結果:', result);
+                
+                // 移除彈窗，直接刷新監聽列表
+                await refreshMonitorListV3();
+                
+            } catch (error) {
+                console.error('掛斷監聽失敗:', error);
+                alert('掛斷監聽失敗: ' + error.message);
+            } finally {
+                // 重置處理狀態
+                window.isProcessingStopAll = false;
+            }
         }
         
         // 獲取用戶可監聽的分機列表
@@ -2474,6 +2741,12 @@ function stopHeartbeat() {
                 refreshLines();
                 checkIncomingCallsStatus();
                 
+                // *** V3 改進：通話狀態變化時也更新監聽面板 ***
+                if (monitorPanelOpen) {
+                    console.log('[SSE] 通話狀態變化，更新監聽面板');
+                    refreshMonitorListV3();
+                }
+                
                 if (eventData.eventType === 'DROPPED') {
                     // 如果是掛斷事件，更新 Agent 狀態
                     updateAgentStatusDisplay();
@@ -2497,9 +2770,15 @@ function stopHeartbeat() {
                 const eventData = JSON.parse(event.data);
                 console.log('[SSE] 監聽事件資料:', eventData);
                 
-                // 如果監聽視窗是打開的，就刷新它
-                if (document.getElementById('monitorWindow').style.display === 'block') {
-                    console.log('[SSE] 監聽視窗已開啟，觸發列表刷新');
+                // *** V3 改進：整合新版監聽面板 ***
+                if (monitorPanelOpen) {
+                    console.log('[SSE] V3 監聽面板已開啟，觸發列表刷新');
+                    refreshMonitorListV3(); // 使用 V3 版本的刷新方法
+                }
+                
+                // 向下兼容：如果舊版監聽視窗還在使用
+                if (document.getElementById('monitorWindow') && document.getElementById('monitorWindow').style.display === 'block') {
+                    console.log('[SSE] 舊版監聽視窗已開啟，觸發列表刷新');
                     refreshMonitorList();
                 }
                 
@@ -2520,8 +2799,16 @@ function stopHeartbeat() {
                     }
                 } else if (eventData.action === 'target_status_change') {
                     console.log(`[SSE] 監聽目標 ${eventData.target} 狀態變化: ${eventData.target_action}`, { method: 'POST' });
-                    if (document.getElementById('monitorWindow').style.display === 'block') {
-                        console.log('[SSE] 監聽目標狀態變化，觸發列表刷新');
+                    
+                    // *** V3 改進：同時更新新版監聽面板 ***
+                    if (monitorPanelOpen) {
+                        console.log('[SSE] V3 監聽面板開啟，觸發列表刷新 (目標狀態變化)');
+                        refreshMonitorListV3();
+                    }
+                    
+                    // 向下兼容：舊版監聽視窗
+                    if (document.getElementById('monitorWindow') && document.getElementById('monitorWindow').style.display === 'block') {
+                        console.log('[SSE] 舊版監聽視窗開啟，觸發列表刷新');
                         refreshMonitorList();
                     }
                 }

@@ -907,11 +907,17 @@ public class PhoneCallService {
                             // *** UUI-MODIFIED ***: 當電話掛斷時，通知 UuiService 清除資料
                             uuiService.clearUuiData(extension);
                             
-                        } else if (event instanceof CallCtlTermConnHeldEv || eventClassName.contains("Held")) {
-                            System.out.println(">>> [SSE_PUSH] " + extension + ": 電話被保持 (HELD)");
+                        } else if (event instanceof CallCtlTermConnHeldEv) {
+                            System.out.println("🔇 [HOLD_EVENT] " + extension + ": 實體話機被Hold (CallCtlTermConnHeldEv)");
                             sendUpdateEvent(extension, "HELD", "電話被保持");
-                        } else if (event instanceof CallCtlTermConnTalkingEv || eventClassName.contains("Talking")) {
-                            System.out.println(">>> [SSE_PUSH] " + extension + ": 電話恢復通話 (ACTIVE)");
+                        } else if (event instanceof CallCtlTermConnTalkingEv) {
+                            System.out.println("🗣️ [TALKING_EVENT] " + extension + ": 電話進入通話狀態 (CallCtlTermConnTalkingEv)");
+                            sendUpdateEvent(extension, "ACTIVE", "電話恢復通話");
+                        } else if (eventClassName.contains("Held")) {
+                            System.out.println("🔇 [HOLD_EVENT_STR] " + extension + ": Hold事件 (字串匹配): " + eventClassName);
+                            sendUpdateEvent(extension, "HELD", "電話被保持");
+                        } else if (eventClassName.contains("Talking") || eventClassName.contains("Unheld")) {
+                            System.out.println("🔊 [UNHOLD_EVENT_STR] " + extension + ": Unhold事件 (字串匹配): " + eventClassName);
                             sendUpdateEvent(extension, "ACTIVE", "電話恢復通話");
                             
                         } else {
@@ -926,10 +932,29 @@ public class PhoneCallService {
                         boolean isImportantEvent = eventClassName.contains("Ringing") || 
                                                  eventClassName.contains("Active") || 
                                                  eventClassName.contains("Dropped") || 
+                                                 event instanceof CallCtlTermConnHeldEv ||
+                                                 event instanceof CallCtlTermConnTalkingEv ||
                                                  eventClassName.contains("Held") || 
-                                                 eventClassName.contains("Talking");
+                                                 eventClassName.contains("Talking") ||
+                                                 eventClassName.contains("Unheld");
                         
-                        if (isImportantEvent) {
+                        // Hold/Unhold 事件優先處理 - 立即同步
+                        boolean isHoldUnholdEvent = event instanceof CallCtlTermConnHeldEv || 
+                                                   event instanceof CallCtlTermConnTalkingEv;
+                        
+                        if (isHoldUnholdEvent) {
+                            try {
+                                System.out.println("🚀 [PRIORITY_SYNC] Hold/Unhold事件立即觸發同步: " + eventClassName);
+                                // 通知監聽者（如果有的話）
+                                notifyAllMonitors(extension, eventClassName, "分機 " + extension + " Hold/Unhold狀態變化");
+                                
+                                // 立即觸發UnifiedPhoneService同步
+                                UnifiedPhoneService unifiedPhoneService = applicationContext.getBean(UnifiedPhoneService.class);
+                                unifiedPhoneService.syncPhoneStateFromJTAPI(extension);
+                            } catch (Exception e) {
+                                System.err.println("[PRIORITY_SYNC] Hold/Unhold事件同步失敗: " + e.getMessage());
+                            }
+                        } else if (isImportantEvent) {
                             try {
                                 // 通知監聽者（如果有的話）
                                 notifyAllMonitors(extension, eventClassName, "分機 " + extension + " 狀態變化");

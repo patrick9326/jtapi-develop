@@ -34,6 +34,11 @@ public class CSTALogMonitor {
                     } else if (line.contains("CSTAEvent[CSTARetrievedEvent]")) {
                         originalOut.println("🔥🔥🔥 [直接SSE推送] 檢測到CSTARetrievedEvent，推送給所有活躍分機!");
                         instance.directPushUnholdEventToAll();
+                    } else if (line.contains("CSTAEvent[CSTAOriginated") || line.contains("CSTAEvent[CSTADelivered") || 
+                              line.contains("CSTAEvent[CSTAEstablished") || line.contains("CSTAEvent[CSTAConnectionCleared")) {
+                        // *** V3 新增：監聽撥號和通話建立事件 ***
+                        originalOut.println("🔥🔥🔥 [直接SSE推送] 檢測到通話狀態變化事件，推送給所有活躍分機!");
+                        instance.directPushCallStatusChangeToAll(line);
                     }
                 }
             }
@@ -52,12 +57,12 @@ public class CSTALogMonitor {
         return "1420";
     }
     
-    // 推送 Hold 事件到所有活躍分機
+    // 推送 Hold 事件到所有活躍的話機面板
     private void directPushHoldEventToAll() {
         try {
             if (sseService != null) {
-                // 獲取所有活躍的 SSE 連接
-                String[] activeExtensions = sseService.getActiveExtensions();
+                // 只獲取話機連接類型的活躍分機
+                String[] activeExtensions = sseService.getActiveExtensionsByType("phone");
                 
                 for (String extension : activeExtensions) {
                     Map<String, String> eventData = new HashMap<>();
@@ -82,12 +87,12 @@ public class CSTALogMonitor {
         }
     }
     
-    // 推送 Unhold 事件到所有活躍分機
+    // 推送 Unhold 事件到所有活躍的話機面板
     private void directPushUnholdEventToAll() {
         try {
             if (sseService != null) {
-                // 獲取所有活躍的 SSE 連接
-                String[] activeExtensions = sseService.getActiveExtensions();
+                // 只獲取話機連接類型的活躍分機
+                String[] activeExtensions = sseService.getActiveExtensionsByType("phone");
                 
                 for (String extension : activeExtensions) {
                     Map<String, String> eventData = new HashMap<>();
@@ -121,5 +126,54 @@ public class CSTALogMonitor {
     public void triggerUnholdDetection() {
         System.out.println("[CSTA_LOG_MONITOR] 手動觸發Unhold檢測");
         directPushUnholdEventToAll();
+    }
+    
+    // 推送通話狀態變化事件到所有活躍的話機面板
+    private void directPushCallStatusChangeToAll(String cstaEventLine) {
+        try {
+            if (sseService != null) {
+                // 只獲取話機連接類型的活躍分機
+                String[] activeExtensions = sseService.getActiveExtensionsByType("phone");
+                
+                // 解析 CSTA 事件類型
+                String eventType = "CALL_STATUS_CHANGE";
+                String message = "通話狀態變化";
+                
+                if (cstaEventLine.contains("CSTAOriginated")) {
+                    eventType = "CALL_ORIGINATED";
+                    message = "撥號發起";
+                } else if (cstaEventLine.contains("CSTADelivered")) {
+                    eventType = "CALL_DELIVERED";
+                    message = "來電送達";
+                } else if (cstaEventLine.contains("CSTAEstablished")) {
+                    eventType = "CALL_ESTABLISHED";
+                    message = "通話建立";
+                } else if (cstaEventLine.contains("CSTAConnectionCleared")) {
+                    eventType = "CALL_CLEARED";
+                    message = "通話結束";
+                }
+                
+                for (String extension : activeExtensions) {
+                    Map<String, String> eventData = new HashMap<>();
+                    eventData.put("extension", extension);
+                    eventData.put("eventType", eventType);
+                    eventData.put("message", message);
+                    eventData.put("cstaDetail", cstaEventLine);
+                    eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+                    
+                    sseService.sendEvent(extension, "phone_event", eventData);
+                    System.out.println("🔥🔥🔥 [直接SSE推送] " + eventType + "事件已推送到分機 " + extension);
+                }
+                
+                if (activeExtensions.length == 0) {
+                    System.out.println("🔥🔥🔥 [直接SSE推送] 沒有活躍的SSE連接");
+                }
+            } else {
+                System.err.println("🔥🔥🔥 [直接SSE推送] SseService 為 null");
+            }
+        } catch (Exception e) {
+            System.err.println("🔥🔥🔥 [直接SSE推送] 通話狀態變化事件推送失敗: " + e.getMessage());
+            e.printStackTrace();
+        }
     }
 }
