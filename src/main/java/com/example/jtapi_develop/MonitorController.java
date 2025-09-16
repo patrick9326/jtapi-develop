@@ -216,19 +216,12 @@ public class MonitorController {
                         statusText = "通話中";
                         isValidCall = true;
                         
-                        // 檢查是否有監聽會話的原始對方號碼
-                        String originalRemoteParty = monitorService.getOriginalRemoteParty(extension);
-                        if (originalRemoteParty != null && !originalRemoteParty.isEmpty()) {
-                            remoteParty = originalRemoteParty;
-                            statusText = "通話中 ↔ " + remoteParty + " (監聽中)";
+                        // 檢查是否有監聽會話並顯示類型
+                        String monitorType = monitorService.getMonitorTypeDisplay(extension);
+                        if (monitorType != null) {
+                            statusText = "通話中 (" + monitorType + ")";
                         } else {
-                            // 解析對方號碼：🟢 通話中 ↔ 1001 [CONNECTED]
-                            java.util.regex.Pattern partyPattern = java.util.regex.Pattern.compile("↔\\s*([^\\s\\[]+)");
-                            java.util.regex.Matcher partyMatcher = partyPattern.matcher(connectionInfo);
-                            if (partyMatcher.find()) {
-                                remoteParty = partyMatcher.group(1);
-                                statusText = "通話中 ↔ " + remoteParty;
-                            }
+                            statusText = "通話中";
                         }
                         
                     } else if (connectionInfo.contains("🟠") && connectionInfo.contains("[HELD]")) {
@@ -236,19 +229,12 @@ public class MonitorController {
                         statusText = "通話保留";
                         isValidCall = true;
                         
-                        // 檢查是否有監聽會話的原始對方號碼
-                        String originalRemoteParty = monitorService.getOriginalRemoteParty(extension);
-                        if (originalRemoteParty != null && !originalRemoteParty.isEmpty()) {
-                            remoteParty = originalRemoteParty;
-                            statusText = "通話保留 ↔ " + remoteParty + " (監聽中)";
+                        // 檢查是否有監聽會話並顯示類型
+                        String monitorType = monitorService.getMonitorTypeDisplay(extension);
+                        if (monitorType != null) {
+                            statusText = "通話保留 (" + monitorType + ")";
                         } else {
-                            // 解析保留狀態的對方號碼
-                            java.util.regex.Pattern partyPattern = java.util.regex.Pattern.compile("↔\\s*([^\\s\\[]+)");
-                            java.util.regex.Matcher partyMatcher = partyPattern.matcher(connectionInfo);
-                            if (partyMatcher.find()) {
-                                remoteParty = partyMatcher.group(1);
-                                statusText = "通話保留 ↔ " + remoteParty;
-                            }
+                            statusText = "通話保留";
                         }
                         
                     } else if (connectionInfo.contains("🔔") && connectionInfo.contains("響鈴中")) {
@@ -264,7 +250,7 @@ public class MonitorController {
                         extInfo.put("extension", extension);
                         extInfo.put("status", statusText);
                         extInfo.put("statusClass", statusClass);
-                        extInfo.put("remoteParty", remoteParty); // *** 新增對方號碼 ***
+                        // 移除對方號碼顯示
                         extInfo.put("lineId", lineId);
                         extInfo.put("rawStatus", statusResult);
                         extInfo.put("timestamp", System.currentTimeMillis());

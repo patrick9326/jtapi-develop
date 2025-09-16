@@ -585,7 +585,29 @@ public class UnifiedPhoneService {
                 return "線路 " + lineId + " 沒有通話，無法Unhold";
             }
             if (targetLine.state == LineState.TALKING) {
-                return "線路 " + lineId + " 已經是通話中狀態";
+                // 實體話機可能已經 hold，但系統狀態還沒更新
+                // 嘗試執行 unhold 操作來同步狀態
+                System.out.println("[UNIFIED_PHONE] 線路顯示 TALKING 但可能實際是 HELD，嘗試執行 unhold...");
+                try {
+                    // 先 Hold 當前活躍線路（如果有的話）
+                    PhoneLine currentActive = phone.getActiveLine();
+                    if (currentActive != null && !currentActive.lineId.equals(lineId)) {
+                        holdLine(extension, currentActive);
+                        currentActive.state = LineState.HELD;
+                    }
+                    
+                    // 執行 unhold 操作
+                    unholdLine(extension, targetLine);
+                    phone.activeLine = lineId;
+                    
+                    sendPhoneStateChangeEvent(extension, "unhold", "線路 " + lineId + " 已恢復");
+                    return "線路 " + lineId + " 已Unhold：" + targetLine.getDisplayName();
+                } catch (Exception e) {
+                    System.out.println("[UNIFIED_PHONE] Unhold 操作失敗: " + e.getMessage());
+                    // 如果 unhold 失敗，但線路確實是通話中，則認為操作成功
+                    phone.activeLine = lineId;
+                    return "線路 " + lineId + " 已是通話中狀態";
+                }
             }
             
             // 先 Hold 當前活躍線路（如果有的話）
@@ -1533,6 +1555,14 @@ public class UnifiedPhoneService {
      */
     private void detectAndImportExistingCalls(String extension, PhoneState phone) {
         try {
+            // *** 修改：只處理直接登入的分機 ***
+            var directConn = phoneCallService.getDirectExtensionConnection(extension);
+            if (directConn == null) {
+                System.out.println("[GHOST_CALL] 分機 " + extension + " 未直接登入，跳過幽靈通話清理");
+                return;
+            }
+            
+            // 為了向後相容，仍然嘗試取得一般連線作為備援
             var conn = phoneCallService.getExtensionConnection(extension);
             if (conn == null) return;
             var extensionConn = (PhoneCallService.ExtensionConnection) conn;
@@ -1552,6 +1582,23 @@ public class UnifiedPhoneService {
                 if (currentCall == null) continue;
                 
                 try {
+                    // *** 步驟1：先檢查是否為幽靈通話 ***
+                    String remoteParty = findRemoteParty(currentCall, extension);
+                    if (remoteParty == null) {
+                        // 這是幽靈通話，主動掛斷
+                        System.out.println("[GHOST_CALL_AUTO_HANGUP] 檢測到幽靈通話，自動掛斷: " + extension);
+                        try {
+                            // 創建臨時 PhoneLine 物件用於掛斷
+                            PhoneLine tempLine = new PhoneLine("ghost_temp", currentCall, null, false);
+                            disconnectLine(extension, tempLine);
+                            System.out.println("[GHOST_CALL_AUTO_HANGUP] ✅ 幽靈通話已成功掛斷");
+                        } catch (Exception hangupEx) {
+                            System.err.println("[GHOST_CALL_AUTO_HANGUP] ❌ 掛斷失敗: " + hangupEx.getMessage());
+                        }
+                        continue; // 跳過這個幽靈通話，不加入有效通話列表
+                    }
+                    
+                    // *** 步驟2：檢查連線數 ***
                     Connection[] connections = currentCall.getConnections();
                     if (connections == null) continue;
                     
@@ -1567,6 +1614,7 @@ public class UnifiedPhoneService {
                     // 只有活躍連線數大於等於 2 的才是有效通話
                     if (activeConnectionCount >= 2) {
                         activeAndValidCalls.add(currentCall);
+                        System.out.println("[GHOST_CALL_FILTER V3] 保留有效 Call (活躍連線: " + activeConnectionCount + ", 對方: " + remoteParty + ")");
                     } else {
                         System.out.println("[GHOST_CALL_FILTER V3] 過濾掉無效 Call (活躍連線: " + activeConnectionCount + ")");
                     }
@@ -2653,11 +2701,16 @@ public class UnifiedPhoneService {
      */
     private void sendPhoneStateChangeEvent(String extension, String action, String message) {
         try {
-            // 只在重要狀態變化時發送SSE事件
+            // 擴展重要狀態變化的SSE事件發送條件
             boolean shouldSendSSE = action.equals("line_cleared") || 
                                   action.equals("active_line_cleared") || 
                                   action.equals("line_status_change") ||
-                                  action.equals("call_state_change");
+                                  action.equals("call_state_change") ||
+                                  action.equals("hold") ||           // 🔇 Hold操作
+                                  action.equals("unhold") ||         // 🔊 Unhold操作  
+                                  action.equals("answer") ||         // 📞 接聽操作
+                                  action.equals("hangup") ||         // 📴 掛斷操作
+                                  action.equals("state_change");     // 🔄 一般狀態變化
             
             if (shouldSendSSE) {
                 Map<String, String> eventData = new HashMap<>();
@@ -2669,7 +2722,9 @@ public class UnifiedPhoneService {
                 // 發送 phone_event 事件，讓前端刷新線路狀態
                 sseService.sendEvent(extension, "phone_event", eventData);
                 
-                System.out.println("[UNIFIED_PHONE_SSE] 發送重要事件到分機 " + extension + ": " + action);
+                System.out.println("🚀 [UNIFIED_PHONE_SSE] 發送重要事件到分機 " + extension + ": " + action + " - " + message);
+            } else {
+                System.out.println("⏭️ [UNIFIED_PHONE_SSE] 跳過非重要事件 " + extension + ": " + action + " - " + message);
             }
             
             // *** 監聽列表更新 ***: 如果是監聽目標分機，通知監聽者

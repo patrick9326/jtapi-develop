@@ -6,6 +6,7 @@ class AvayaPhoneComponent extends HTMLElement {
         
         // State variables
         this.isLoggedIn = false;
+        this.isUuiFetching = false;
         this.agentLoggedIn = false;
         this.agentOnlyLoggedOut = false;
         this.loginInProgress = false; // 防彈跳標記
@@ -1480,6 +1481,9 @@ class AvayaPhoneComponent extends HTMLElement {
                 // 解析Server狀態並直接更新顯示線路（無閃爍）
                 const linesList = this.shadowRoot.getElementById('linesList');
                 if (linesList) {
+                    // 重新生成 HTML 前重置事件綁定標記，確保新按鈕能正確綁定事件
+                    console.log('🔄 重置多線事件綁定標記，準備重新綁定');
+                    this.multilineEventsBound = false;
                     linesList.innerHTML = this.parseServerLinesToDisplay(serverResult);
                     // 綁定多線控制事件
                     this.bindMultilineControlEvents();
@@ -1487,6 +1491,9 @@ class AvayaPhoneComponent extends HTMLElement {
                 
                 // 同時更新主線條狀態按鈕樣式
                 this.updateMainLineButtonStatus(serverResult);
+                
+                // 檢查是否有通話，沒有通話則自動隱藏 UUI 彈窗
+                this.checkAndHideUuiPopupIfNoCall(serverResult);
                 
             } catch (error) {
                 console.error('❌ 刷新線路失敗:', error);
@@ -1752,8 +1759,10 @@ class AvayaPhoneComponent extends HTMLElement {
     bindMultilineControlEvents() {
         // 防止重複綁定
         if (this.multilineEventsBound) {
+            console.log('⚠️ 多線事件已綁定，跳過重複綁定');
             return;
         }
+        console.log('🔗 開始綁定多線控制事件...');
         this.multilineEventsBound = true;
         // 綁定撥號按鈕事件
         const dialBtns = this.shadowRoot.querySelectorAll('.line-btn.dial-btn');
@@ -2053,7 +2062,7 @@ class AvayaPhoneComponent extends HTMLElement {
             const result = await response.text();
             console.log('Unhold結果:', result);
 
-            if (result.includes('成功') || result.includes('已取消Hold') || result.includes('已恢復') || result.includes('已Unhold') || result.includes('沒有保持中的線路可以恢復') || result.includes('Unhold操作完成')) {
+            if (result.includes('成功') || result.includes('已取消Hold') || result.includes('已恢復') || result.includes('已Unhold') || result.includes('沒有保持中的線路可以恢復') || result.includes('Unhold操作完成') || result.includes('已經是通話中狀態')) {
                 // 刷新線路狀態
                 setTimeout(() => this.refreshLines(), 500);
             } else {
@@ -2110,7 +2119,7 @@ class AvayaPhoneComponent extends HTMLElement {
             const result = await response.text();
             console.log('掛斷結果:', result);
 
-            if (result.includes('成功') || result.includes('已掛斷')) {
+            if (result.includes('成功') || result.includes('已掛斷') || result.includes('主持人已退出會議')) {
                 // 刷新線路狀態
                 setTimeout(() => this.refreshLines(), 500);
             } else {
@@ -2123,17 +2132,153 @@ class AvayaPhoneComponent extends HTMLElement {
     }
 
     // UUI 彈窗相關方法
+    checkAndHideUuiPopupIfNoCall(serverResult) {
+        try {
+            let hasActiveCalls = false;
+            let allActiveLines = [];
+            
+            if (serverResult) {
+                const lines = serverResult.split('\n');
+                for (let line of lines) {
+                    const connectionMatch = line.match(/連線\s+(\d+)(?:\s*\[LineID:\s*([^\]]+)\])?\s*:\s*(.*)/);
+                    if (connectionMatch) {
+                        const lineNumber = connectionMatch[1];
+                        const lineId = connectionMatch[2];
+                        const connectionInfo = connectionMatch[3];
+                        
+                        // 檢查是否有活躍的通話（包括 TALKING 和 HELD 狀態）
+                        if (connectionInfo && !connectionInfo.includes('IDLE') && connectionInfo.trim() !== '') {
+                            hasActiveCalls = true;
+                            
+                            // 收集所有有通話的線路（包括 HELD 和 TALKING）
+                            const isHeld = connectionInfo.includes('[HELD]');
+                            allActiveLines.push({
+                                lineNumber: lineNumber,
+                                lineId: lineId,
+                                connectionInfo: connectionInfo,
+                                isHeld: isHeld
+                            });
+                        }
+                    }
+                }
+            }
+            
+            if (!hasActiveCalls) {
+                console.log('📞 所有線路都沒有通話，自動隱藏 UUI 彈窗');
+                this.hideUuiPopup();
+            } else {
+                console.log(`📞 有 ${allActiveLines.length} 條線路有通話（包括 HELD），保持 UUI 彈窗顯示`);
+                // 顯示所有有通話的線路資訊（包括 HELD 和 TALKING）
+                if (allActiveLines.length > 0) {
+                    this.updateUuiForMultipleLines(allActiveLines);
+                }
+            }
+        } catch (error) {
+            console.error('❌ 檢查通話狀態時發生錯誤:', error);
+        }
+    }
+
+    async updateUuiForMultipleLines(activeLines) {
+        try {
+            console.log(`📞 更新 UUI 彈窗顯示 ${activeLines.length} 條線路的資訊`);
+            
+            // 只調用一次 UUI API 獲取所有資料
+            let uuiResult = null;
+            try {
+                const uuiResponse = await fetch(`/api/uui/data?extension=${this.currentExtension}`, { method: 'POST' });
+                if (uuiResponse.ok) {
+                    uuiResult = await uuiResponse.json();
+                    console.log(`[UUI] 獲取到 UUI 資料:`, uuiResult);
+                }
+            } catch (uuiError) {
+                console.warn(`[UUI] 獲取 UUI 資料失敗:`, uuiError);
+            }
+            
+            let htmlContent = '<div style="max-height: 300px; overflow-y: auto;">';
+            
+            // 為每條活躍線路顯示資訊
+            for (let i = 0; i < activeLines.length; i++) {
+                const activeLine = activeLines[i];
+                
+                // 從連線資訊中提取對方號碼
+                let remoteParty = 'N/A';
+                const remoteMatch = activeLine.connectionInfo.match(/↔\s*([+\d\-\(\)\s]+)/);
+                if (remoteMatch) {
+                    remoteParty = remoteMatch[1].trim();
+                }
+                
+                // 根據當前線路的號碼從 UUI 資料中找對應的名稱
+                let remotePartyName = '暫無名稱資訊';
+                if (uuiResult && uuiResult.status === 'success') {
+                    // 先嘗試從 decodedData 中解析名稱，並根據號碼匹配
+                    if (uuiResult.decodedData) {
+                        // 解析格式：來電者: 名稱 (號碼)
+                        const decodedMatch = uuiResult.decodedData.match(/來電者:\s*([^(]+)\s*\(([^)]+)\)/);
+                        if (decodedMatch) {
+                            const name = decodedMatch[1].trim();
+                            const number = decodedMatch[2].trim();
+                            
+                            // 檢查號碼是否匹配當前線路
+                            if (number === remoteParty || remoteParty.includes(number) || number.includes(remoteParty)) {
+                                remotePartyName = name;
+                            }
+                        }
+                    }
+                    
+                    // 如果 decodedData 沒有找到匹配的，再從 uuiFields 中尋找
+                    if (remotePartyName === '暫無名稱資訊' && uuiResult.uuiFields) {
+                        for (let field of uuiResult.uuiFields) {
+                            if (field.name && (field.name.includes('名稱') || field.name.includes('姓名') || field.name.includes('Name') || field.name.toLowerCase().includes('name'))) {
+                                remotePartyName = field.value || '暫無名稱資訊';
+                                break;
+                            }
+                        }
+                    }
+                }
+                
+                // 根據 HELD 狀態設定不同的顯示樣式
+                const statusIcon = activeLine.isHeld ? '⏸️' : '🔊';
+                const statusText = activeLine.isHeld ? '(保持中)' : '(通話中)';
+                const borderColor = activeLine.isHeld ? '#ffc107' : '#28a745';
+                const backgroundColor = activeLine.isHeld ? '#fff9e6' : '#f9f9f9';
+                
+                // 簡化的通話資訊顯示
+                htmlContent += `
+                    <div style="border: 1px solid ${borderColor}; border-radius: 8px; padding: 15px; margin-bottom: 10px; background: ${backgroundColor};">
+                        <h4 style="margin: 0 0 10px 0; color: #333;">${statusIcon} 通話資訊 ${i + 1} ${statusText}</h4>
+                        <div style="margin-bottom: 8px;"><strong>對方號碼:</strong> ${remoteParty}</div>
+                        <div style="margin-bottom: 8px;"><strong>對方名稱:</strong> ${remotePartyName}</div>
+                    </div>
+                `;
+            }
+            
+            htmlContent += '</div>';
+            
+            // 更新 UUI 彈窗內容
+            this.showUuiPopup(htmlContent);
+            
+        } catch (error) {
+            console.error(`[UUI] 更新多線路 UUI 資料時發生錯誤:`, error);
+        }
+    }
+
     hideUuiPopup() {
         const uuiPopup = this.shadowRoot.getElementById('uuiPopup');
         const uuiContent = this.shadowRoot.getElementById('uuiContent');
         
         if (uuiPopup) {
             uuiPopup.style.display = 'none';
+            uuiPopup.style.visibility = 'hidden'; // 確保隱藏
+            uuiPopup.style.opacity = '0'; // 確保透明
             console.log('✅ UUI 彈窗已關閉');
+        } else {
+            console.warn('⚠️ 嘗試關閉 UUI 彈窗但找不到元素');
         }
         
         if (uuiContent) {
             uuiContent.innerHTML = '正在載入...'; // 重置內容
+        } else {
+            console.warn('⚠️ 嘗試重置 UUI 內容但找不到元素');
         }
     }
 
@@ -2146,19 +2291,34 @@ class AvayaPhoneComponent extends HTMLElement {
             uuiPopup.style.display = 'block';
             uuiPopup.style.zIndex = '10002'; // 比其他面板還高
             uuiPopup.style.position = 'fixed';
+            uuiPopup.style.visibility = 'visible'; // 確保可見性
+            uuiPopup.style.opacity = '1'; // 確保不透明
             
             // 設置內容
             if (data) {
                 uuiContent.innerHTML = data;
+            } else {
+                uuiContent.innerHTML = '正在載入 UUI 資料...';
             }
             
-            console.log('✅ UUI 彈窗已顯示');
+            console.log('✅ UUI 彈窗已顯示，位置:', uuiPopup.style.position, '層級:', uuiPopup.style.zIndex);
         } else {
-            console.error('❌ 找不到 UUI 彈窗元素');
+            console.error('❌ 找不到 UUI 彈窗元素', {
+                uuiPopup: !!uuiPopup,
+                uuiContent: !!uuiContent,
+                shadowRoot: !!this.shadowRoot
+            });
         }
     }
 
     async fetchAndDisplayUuiData(extension) {
+        // 防止重複請求
+        if (this.isUuiFetching) {
+            console.log(`[UUI] 正在獲取 UUI 資料，跳過重複請求`);
+            return;
+        }
+        
+        this.isUuiFetching = true;
         console.log(`[UUI] 開始為分機 ${extension} 獲取 UUI 資料...`);
         
         try {
@@ -2279,6 +2439,8 @@ class AvayaPhoneComponent extends HTMLElement {
             }
         } catch (error) {
             console.error(`[UUI] 獲取 UUI 資料時發生錯誤:`, error);
+        } finally {
+            this.isUuiFetching = false;
         }
     }
 

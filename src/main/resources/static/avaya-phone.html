@@ -1993,6 +1993,42 @@ function stopHeartbeat() {
             }
         }
 
+        /**
+         * 檢查當前分機是否參與監聽/闖入會話
+         * 用於判斷掛斷時是否跳過確認彈窗
+         */
+        async function checkIfMonitoringCall() {
+            try {
+                // 方法1: 檢查當前分機是否為監督者
+                const supervisorStatusResponse = await fetch(`/api/monitor/status?supervisorExtension=${currentExtension}`, { method: 'POST' });
+                const supervisorStatus = await supervisorStatusResponse.text();
+                
+                // 如果當前分機正在監聽別人，則為監聽會話
+                if (supervisorStatus.includes('監聽中') || supervisorStatus.includes('闖入中') || supervisorStatus.includes('正在監聽')) {
+                    console.log('[MONITOR_CHECK] 當前分機正在執行監聽/闖入');
+                    return true;
+                }
+                
+                // 方法2: 檢查所有監聽會話中是否包含當前分機作為目標
+                const allSessionsResponse = await fetch('/api/monitor/all-sessions', { method: 'POST' });
+                const allSessions = await allSessionsResponse.text();
+                
+                // 檢查當前分機是否被監聽
+                if (allSessions.includes(`目標分機: ${currentExtension}`) || allSessions.includes(`被監聽分機: ${currentExtension}`)) {
+                    console.log('[MONITOR_CHECK] 當前分機正被其他人監聽');
+                    return true;
+                }
+                
+                console.log('[MONITOR_CHECK] 未檢測到監聽/闖入會話');
+                return false;
+                
+            } catch (error) {
+                console.error('[MONITOR_CHECK] 檢查監聽狀態失敗:', error);
+                // 檢查失敗時保守處理，不跳過彈窗
+                return false;
+            }
+        }
+
 
         // ========================================
         // 多線控制功能
@@ -2620,17 +2656,15 @@ function stopHeartbeat() {
                 });
                 const result = await response.text();
                 
-                // 如果是 Hold 狀態掛斷失敗，提供工作流程指引
+                // 如果是 Hold 狀態掛斷失敗，檢查是否為三方通話（監聽/闖入）
                 if (result.includes('線路處於保持狀態') || result.includes('無法直接掛斷') || result.includes('clearConnection failure')) {
-                    const userChoice = confirm(
-                        '該線路處於保持狀態，無法直接掛斷。\n\n' +
-                        '確定 = 先恢復再掛斷\n' +
-                        '取消 = 不操作'
-                    );
+                    // 檢查是否為監聽/闖入會話，如果是則自動恢復後掛斷，不顯示彈窗
+                    const isMonitoringCall = await checkIfMonitoringCall();
                     
-                    if (userChoice) {
-                        // 用戶選擇恢復後掛斷
+                    if (isMonitoringCall) {
+                        // 三方通話（監聽/闖入）自動恢復後掛斷，不顯示彈窗
                         try {
+                            console.log('[HANGUP] 檢測到監聽/闖入會話，自動恢復後掛斷');
                             // 先恢復線路
                             const unholdResponse = await fetch(`/api/unified-phone/unhold?ext=${currentExtension}`, { method: 'POST' });
                             const unholdResult = await unholdResponse.text();
@@ -2642,9 +2676,35 @@ function stopHeartbeat() {
                             const hangupResponse = await fetch(`/api/unified-phone/hangup?ext=${currentExtension}`, { method: 'POST' });
                             const hangupResult = await hangupResponse.text();
                             
-                            // alert('線路已成功掛斷');
                         } catch (workflowError) {
-                            alert('操作失敗: ' + workflowError.message);
+                            console.error('[HANGUP] 監聽會話自動掛斷失敗:', workflowError);
+                        }
+                    } else {
+                        // 一般通話顯示確認彈窗
+                        const userChoice = confirm(
+                            '該線路處於保持狀態，無法直接掛斷。\n\n' +
+                            '確定 = 先恢復再掛斷\n' +
+                            '取消 = 不操作'
+                        );
+                        
+                        if (userChoice) {
+                            // 用戶選擇恢復後掛斷
+                            try {
+                                // 先恢復線路
+                                const unholdResponse = await fetch(`/api/unified-phone/unhold?ext=${currentExtension}`, { method: 'POST' });
+                                const unholdResult = await unholdResponse.text();
+                                
+                                // 等待一下
+                                await new Promise(resolve => setTimeout(resolve, 1000));
+                                
+                                // 再掛斷活躍線路
+                                const hangupResponse = await fetch(`/api/unified-phone/hangup?ext=${currentExtension}`, { method: 'POST' });
+                                const hangupResult = await hangupResponse.text();
+                                
+                                // alert('線路已成功掛斷');
+                            } catch (workflowError) {
+                                alert('操作失敗: ' + workflowError.message);
+                            }
                         }
                     }
                 } else {

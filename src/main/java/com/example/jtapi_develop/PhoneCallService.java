@@ -699,6 +699,17 @@ public class PhoneCallService {
     }
     
     /**
+     * 只取得直接登入的分機連線，不使用 CTI 代理
+     */
+    public ExtensionConnection getDirectExtensionConnection(String extension) {
+        ExtensionConnection directConn = extensions.get(extension);
+        if (directConn != null && directConn.isReady) {
+            return directConn;
+        }
+        return null; // 只返回直接登入的連線，不使用 CTI 代理
+    }
+    
+    /**
      * 清理指定分機的連線（用於 Agent 硬登出）
      */
     public void clearExtensionConnection(String extension) {
@@ -900,6 +911,7 @@ public class PhoneCallService {
                             System.out.println("[UUI_TRIGGER] 通話活躍事件也嘗試 UUI 解析...");
                             uuiService.extractAndStoreUuiData(event, extension);
                             
+                            
                         } else if (event instanceof TermConnDroppedEv || eventClassName.contains("Dropped") || eventClassName.contains("Disconnected")) {
                             System.out.println(">>> [SSE_PUSH] " + extension + ": 電話被掛斷 (DROPPED). 事件: " + eventClassName);
                             sendUpdateEvent(extension, "DROPPED", "電話被掛斷");
@@ -979,7 +991,12 @@ public class PhoneCallService {
             
             System.out.println("[" + extension + "] ✅ CallObserver已包含Hold/Unhold事件監聽功能");
             
-            // *** 已移除 CallControlTerminalConnectionListener - 使用雙重保護機制 ***
+            // === 💡 簡化處理：Hold/Unhold事件已經在上方CallObserver中完整處理 ===
+            // CallObserver 中已經實現了精確的 instanceof 檢查：
+            // - CallCtlTermConnHeldEv：捕捉實體話機 Hold 操作
+            // - CallCtlTermConnTalkingEv：捕捉實體話機 Unhold 操作  
+            // 這些事件會立即觸發優先同步，無需額外的 TerminalListener
+            System.out.println("[" + extension + "] 🎯 Hold/Unhold 事件已由 CallObserver 處理，具備完整的實體話機操作捕捉能力！");
             
             /* 註解舊的TerminalObserver - 重新實現
             // 新增TerminalObserver來監聽實體話機Hold/Unhold操作

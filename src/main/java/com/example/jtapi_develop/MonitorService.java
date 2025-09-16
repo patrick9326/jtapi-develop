@@ -5,6 +5,10 @@ import org.springframework.stereotype.Service;
 import javax.telephony.*;
 import javax.telephony.callcontrol.*;
 import com.avaya.jtapi.tsapi.*;
+import com.avaya.jtapi.tsapi.LucentCall;
+import com.avaya.jtapi.tsapi.LucentConnection;
+import com.avaya.jtapi.tsapi.LucentTerminal;
+import com.avaya.jtapi.tsapi.LucentV5Call;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.Date;
 import java.util.Map; // *** SSE-MODIFIED ***: 引入 Map
@@ -610,15 +614,80 @@ public class MonitorService {
     }
     
     /**
-     * 執行靜默監聽 - 使用 Avaya JTAPI addParty 功能
+     * 執行靜默監聽 - 優先使用 Avaya 擴充 addParty(String, boolean)
      */
     private boolean executeSilentMonitor(String supervisorExtension, String targetExtension, MonitorSession session) {
         try {
-            System.out.println("[MONITOR_API] 執行 addParty 監聽: " + supervisorExtension + " 監聽 " + targetExtension);
-            
-            var supervisorConn = phoneCallService.getExtensionConnection(supervisorExtension);
-            if (supervisorConn == null) return false;
-            var supervisorExtConn = (PhoneCallService.ExtensionConnection) supervisorConn;
+            System.out.println("[MONITOR_API] 執行靜默監聽: " + supervisorExtension + " -> " + targetExtension);
+
+            // 找到目標分機的活躍通話
+            Call targetCall = findActiveCallForExtension(targetExtension);
+            if (targetCall == null) {
+                System.err.println("[MONITOR_API] ❌ 找不到目標分機 " + targetExtension + " 的活躍通話");
+                return false;
+            }
+
+            // *** 重要：在監聽之前先獲取原始的對方號碼 ***
+            String originalRemoteParty = unifiedPhoneService.findRemoteParty(targetCall, targetExtension);
+            if (originalRemoteParty != null && originalRemoteParty.contains("[")) {
+                originalRemoteParty = originalRemoteParty.substring(0, originalRemoteParty.indexOf("[")).trim();
+            }
+            session.originalRemoteParty = originalRemoteParty;
+            System.out.println("[MONITOR_API] 儲存原始對方號碼: " + originalRemoteParty);
+
+            // *** 核心修改：嘗試轉型並使用 LucentV5Call 的擴充方法 ***
+            if (targetCall instanceof LucentV5Call) {
+                System.out.println("[MONITOR_API] 偵測到 LucentV5Call，嘗試使用擴充 addParty(String, boolean) 方法");
+                LucentV5Call lucentCall = (LucentV5Call) targetCall;
+                
+                // 第二個參數 `false` 表示靜默監聽模式
+                Connection supervisorConnection = lucentCall.addParty(supervisorExtension, false);
+                
+                if (supervisorConnection != null) {
+                    session.monitorCall = targetCall;
+                    session.supervisorConnection = supervisorConnection;
+                    session.targetConnection = findConnectionForExtension(targetCall, targetExtension);
+                    System.out.println("[MONITOR_API] ✅ LucentV5Call.addParty 成功，已啟動靜默監聽。");
+                    return true;
+                } else {
+                     System.err.println("[MONITOR_API] ⚠️ LucentV5Call.addParty 回傳 null，監聽失敗。");
+                     return false;
+                }
+            } 
+            // *** 如果轉型失敗，則回退到標準方法 ***
+            else if (targetCall instanceof CallControlCall) {
+                System.out.println("[MONITOR_API] ⚠️ 無法轉型為 LucentV5Call，回退到標準 addParty(String) 方法。");
+                System.out.println("[MONITOR_API] 註：監聽效果現在完全取決於 Avaya Communication Manager 的分機權限設定。");
+                CallControlCall ccTargetCall = (CallControlCall) targetCall;
+                Connection supervisorConnection = ccTargetCall.addParty(supervisorExtension);
+                
+                if (supervisorConnection != null) {
+                    session.monitorCall = targetCall;
+                    session.supervisorConnection = supervisorConnection;
+                    session.targetConnection = findConnectionForExtension(targetCall, targetExtension);
+                    return true;
+                } else {
+                    return false;
+                }
+            } 
+            else {
+                System.err.println("[MONITOR_API] ❌ 目標通話不支援任何 addParty 方法。");
+                return false;
+            }
+        } catch (Exception e) {
+            System.err.println("[MONITOR_API] 執行靜默監聽時發生嚴重錯誤: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+    
+    
+    /**
+     * Fallback 方法：當 Private Data API 失敗時，回退到標準 addParty 方法
+     */
+    private boolean fallbackToFeatureCode(String supervisorExtension, String targetExtension, MonitorSession session) {
+        try {
+            System.out.println("[MONITOR_API] 回退到標準 addParty 方法: " + supervisorExtension + " -> " + targetExtension);
             
             // 找到目標分機的活躍通話
             Call targetCall = findActiveCallForExtension(targetExtension);
@@ -627,22 +696,9 @@ public class MonitorService {
                 return false;
             }
             
-            // *** 重要：在監聽之前先獲取原始的對方號碼，避免被監聽者影響 ***
-            String originalRemoteParty = unifiedPhoneService.findRemoteParty(targetCall, targetExtension);
-            if (originalRemoteParty != null && originalRemoteParty.contains("[")) {
-                // 清理掉偵錯資訊，只留號碼
-                originalRemoteParty = originalRemoteParty.substring(0, originalRemoteParty.indexOf("[")).trim();
-            }
-            session.originalRemoteParty = originalRemoteParty;
-            System.out.println("[MONITOR_API] 儲存原始對方號碼: " + originalRemoteParty);
-            
-            // 使用 CallControlCall.addParty 進行監聽
+            // 使用標準 addParty 方法
             if (targetCall instanceof CallControlCall) {
                 CallControlCall ccTargetCall = (CallControlCall) targetCall;
-                
-                System.out.println("[MONITOR_API] 使用 addParty 將監督者加入目標通話進行監聽");
-                
-                // 將監督者分機作為 Party 加入到目標通話中 (靜默模式)
                 Connection supervisorConnection = ccTargetCall.addParty(supervisorExtension);
                 
                 if (supervisorConnection != null) {
@@ -650,81 +706,83 @@ public class MonitorService {
                     session.supervisorConnection = supervisorConnection;
                     session.targetConnection = findConnectionForExtension(targetCall, targetExtension);
                     
-                    System.out.println("[MONITOR_API] ✅ 靜默監聽已啟動：" + supervisorExtension + " -> " + targetExtension);
+                    System.out.println("[MONITOR_API] ✅ Fallback addParty 成功");
                     return true;
                 } else {
-                    System.err.println("[MONITOR_API] ❌ addParty 回傳 null");
+                    System.err.println("[MONITOR_API] ❌ Fallback addParty 回傳 null");
                     return false;
                 }
-                
             } else {
-                System.err.println("[MONITOR_API] ❌ 目標通話不支援 CallControlCall，無法使用 addParty");
+                System.err.println("[MONITOR_API] ❌ 目標通話不支援 CallControlCall");
                 return false;
             }
             
         } catch (Exception e) {
-            System.err.println("[MONITOR_API] 執行 addParty 監聽失敗: " + e.getMessage());
-            e.printStackTrace();
+            System.err.println("[MONITOR_API] Fallback 方法失敗: " + e.getMessage());
             return false;
         }
     }
     
     
     /**
-     * 執行闖入通話 - 使用 Avaya JTAPI addParty 功能
+     * 執行闖入通話 - 優先使用 Avaya 擴充 addParty(String, boolean)
      */
     private boolean executeBargeIn(String supervisorExtension, String targetExtension, MonitorSession session) {
         try {
-            System.out.println("[MONITOR_API] 執行 addParty 闖入: " + supervisorExtension + " -> " + targetExtension);
-            
-            var supervisorConn = phoneCallService.getExtensionConnection(supervisorExtension);
-            if (supervisorConn == null) return false;
-            var supervisorExtConn = (PhoneCallService.ExtensionConnection) supervisorConn;
-            
-            // 找到目標分機正在進行的通話
+            System.out.println("[MONITOR_API] 執行闖入通話: " + supervisorExtension + " -> " + targetExtension);
+
             Call targetCall = findActiveCallForExtension(targetExtension);
             if (targetCall == null) {
-                System.err.println("[MONITOR_API] 找不到目標分機 " + targetExtension + " 的活躍通話");
+                System.err.println("[MONITOR_API] ❌ 找不到目標分機 " + targetExtension + " 的活躍通話");
                 return false;
             }
-            
-            // *** 重要：在闖入之前先獲取原始的對方號碼，避免被監聽者影響 ***
+
+            // *** 重要：在闖入之前先獲取原始的對方號碼 ***
             String originalRemoteParty = unifiedPhoneService.findRemoteParty(targetCall, targetExtension);
             if (originalRemoteParty != null && originalRemoteParty.contains("[")) {
-                // 清理掉偵錯資訊，只留號碼
                 originalRemoteParty = originalRemoteParty.substring(0, originalRemoteParty.indexOf("[")).trim();
             }
             session.originalRemoteParty = originalRemoteParty;
             System.out.println("[MONITOR_API] 儲存原始對方號碼: " + originalRemoteParty);
-            
-            // 使用 CallControlCall.addParty 進行闖入
-            if (targetCall instanceof CallControlCall) {
+
+            if (targetCall instanceof LucentV5Call) {
+                System.out.println("[MONITOR_API] 偵測到 LucentV5Call，嘗試使用擴充 addParty(String, boolean) 方法進行闖入");
+                LucentV5Call lucentCall = (LucentV5Call) targetCall;
+                
+                // 第二個參數 `true` 表示闖入模式（三方通話）
+                Connection supervisorConnection = lucentCall.addParty(supervisorExtension, true);
+                
+                if (supervisorConnection != null) {
+                    session.monitorCall = targetCall;
+                    session.supervisorConnection = supervisorConnection;
+                    session.targetConnection = findConnectionForExtension(targetCall, targetExtension);
+                    System.out.println("[MONITOR_API] ✅ LucentV5Call.addParty 成功，已啟動闖入。");
+                    return true;
+                } else {
+                    System.err.println("[MONITOR_API] ⚠️ LucentV5Call.addParty 回傳 null，闖入失敗。");
+                    return false;
+                }
+            } 
+            else if (targetCall instanceof CallControlCall) {
+                System.out.println("[MONITOR_API] ⚠️ 無法轉型為 LucentV5Call，回退到標準 addParty(String) 方法。");
                 CallControlCall ccTargetCall = (CallControlCall) targetCall;
-                
-                System.out.println("[MONITOR_API] 使用 addParty 將監督者加入目標通話進行闖入");
-                
-                // 將監督者分機作為 Party 加入到目標通話中 (闖入模式 - 所有人都能聽到)
                 Connection supervisorConnection = ccTargetCall.addParty(supervisorExtension);
                 
                 if (supervisorConnection != null) {
                     session.monitorCall = targetCall;
                     session.supervisorConnection = supervisorConnection;
                     session.targetConnection = findConnectionForExtension(targetCall, targetExtension);
-                    
-                    System.out.println("[MONITOR_API] ✅ 通話闖入已啟動：" + supervisorExtension + " -> " + targetExtension);
                     return true;
                 } else {
-                    System.err.println("[MONITOR_API] ❌ addParty 回傳 null");
                     return false;
                 }
-                
-            } else {
-                System.err.println("[MONITOR_API] ❌ 目標通話不支援 CallControlCall，無法使用 addParty");
+            }
+            else {
+                System.err.println("[MONITOR_API] ❌ 目標通話不支援任何 addParty 方法。");
                 return false;
             }
-            
         } catch (Exception e) {
-            System.err.println("[MONITOR_API] 執行 addParty 闖入失敗: " + e.getMessage());
+            System.err.println("[MONITOR_API] 執行闖入時發生嚴重錯誤: " + e.getMessage());
             e.printStackTrace();
             return false;
         }
@@ -1044,6 +1102,29 @@ public class MonitorService {
             return null;
         } catch (Exception e) {
             System.err.println("[MONITOR] 獲取原始對方號碼失敗: " + e.getMessage());
+            return null;
+        }
+    }
+    
+    /**
+     * 獲取監聽會話的類型顯示
+     */
+    public String getMonitorTypeDisplay(String targetExtension) {
+        try {
+            // 檢查是否有針對該目標分機的監聽會話
+            for (MonitorSession session : monitorSessions.values()) {
+                if (targetExtension.equals(session.targetExtension) && session.isActive) {
+                    switch (session.monitorType) {
+                        case "SILENT": return "監聽中";
+                        case "BARGE_IN": return "闖入中";
+                        case "COACH": return "教練中";
+                        default: return "監控中";
+                    }
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            System.err.println("[MONITOR] 獲取監聽類型失敗: " + e.getMessage());
             return null;
         }
     }
