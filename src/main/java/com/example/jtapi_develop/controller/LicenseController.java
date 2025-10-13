@@ -32,7 +32,7 @@ public class LicenseController {
     public ResponseEntity<String> login(@RequestBody Map<String, String> payload) {
         String userId = payload.get("userId");
         String extension = payload.get("extension");
-        
+
         if (userId == null || userId.isEmpty()) {
             return ResponseEntity.badRequest().body("User ID is required.");
         }

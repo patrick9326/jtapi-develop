@@ -23,19 +23,19 @@ public class LicenseService {
     private static final String CONFIG_MAX_CONCURRENT_USERS = "MAX_CONCURRENT_USERS";
     private static final String CONFIG_LICENSE_EXPIRY_DATE = "LICENSE_EXPIRY_DATE";
     private static final String CONFIG_LICENSE_ENABLED = "LICENSE_ENABLED";
-    
+
     // 默認值
     private static final int DEFAULT_MAX_CONCURRENT_USERS = 20;
 
     @Autowired
     private ActiveSessionRepository activeSessionRepository;
-    
+
     @Autowired
     private UserRepository userRepository;
-    
+
     @Autowired
     private RoleRepository roleRepository;
-    
+
     @Autowired
     private LicenseConfigurationRepository licenseConfigRepository;
 
@@ -48,36 +48,36 @@ public class LicenseService {
             // 初始化最大併發用戶數配置
             if (!licenseConfigRepository.existsByConfigKey(CONFIG_MAX_CONCURRENT_USERS)) {
                 LicenseConfiguration maxUsersConfig = new LicenseConfiguration(
-                    CONFIG_MAX_CONCURRENT_USERS, 
-                    String.valueOf(DEFAULT_MAX_CONCURRENT_USERS), 
+                    CONFIG_MAX_CONCURRENT_USERS,
+                    String.valueOf(DEFAULT_MAX_CONCURRENT_USERS),
                     "最大併發用戶數量限制"
                 );
                 licenseConfigRepository.save(maxUsersConfig);
                 System.out.println("已創建默認最大用戶數配置：" + DEFAULT_MAX_CONCURRENT_USERS);
             }
-            
+
             // 初始化授權到期時間配置（默認設置為2026年9月5日）
             if (!licenseConfigRepository.existsByConfigKey(CONFIG_LICENSE_EXPIRY_DATE)) {
                 LicenseConfiguration expiryConfig = new LicenseConfiguration(
-                    CONFIG_LICENSE_EXPIRY_DATE, 
-                    "2026-09-05T13:00:00", 
+                    CONFIG_LICENSE_EXPIRY_DATE,
+                    "2026-09-05T13:00:00",
                     "授權系統到期時間"
                 );
                 licenseConfigRepository.save(expiryConfig);
                 System.out.println("已創建默認授權到期時間配置：2026-09-05 13:00:00");
             }
-            
+
             // 初始化授權啟用狀態配置
             if (!licenseConfigRepository.existsByConfigKey(CONFIG_LICENSE_ENABLED)) {
                 LicenseConfiguration enabledConfig = new LicenseConfiguration(
-                    CONFIG_LICENSE_ENABLED, 
-                    "true", 
+                    CONFIG_LICENSE_ENABLED,
+                    "true",
                     "是否啟用授權檢查"
                 );
                 licenseConfigRepository.save(enabledConfig);
                 System.out.println("已創建默認授權啟用狀態配置：true");
             }
-            
+
             System.out.println("授權配置初始化完成");
         } catch (Exception e) {
             System.err.println("初始化授權配置時發生錯誤: " + e.getMessage());
@@ -93,7 +93,7 @@ public class LicenseService {
                 .map(LicenseConfiguration::getIntValue)
                 .orElse(DEFAULT_MAX_CONCURRENT_USERS);
     }
-    
+
     /**
      * 檢查授權是否已過期
      */
@@ -107,7 +107,7 @@ public class LicenseService {
         }
         return false; // 如果沒有配置到期時間，則認為未過期
     }
-    
+
     /**
      * 檢查是否啟用授權檢查
      */
@@ -129,7 +129,7 @@ public class LicenseService {
             activeSessionRepository.save(session);
         }
     }
-  
+
     /**
      * 嘗試為使用者取得一個授權 (登入)
      * @param userId 使用者 ID
@@ -138,7 +138,7 @@ public class LicenseService {
     public String acquireLicense(String userId) {
         return acquireLicense(userId, null);
     }
-    
+
     /**
      * 嘗試為使用者取得一個授權 (登入)
      * @param userId 使用者 ID
@@ -152,39 +152,39 @@ public class LicenseService {
                 System.out.println("授權系統已停用，拒絕登入：" + userId);
                 return null;
             }
-            
+
             // 2. 檢查授權是否已過期
             if (isLicenseExpired()) {
                 System.out.println("授權系統已過期，拒絕登入：" + userId);
                 return null;
             }
-            
+
             // 3. 獲取用戶角色
             Optional<User> userOpt = userRepository.findById(userId);
             if (!userOpt.isPresent()) {
                 System.out.println("用戶不存在：" + userId);
                 return null; // 用戶不存在
             }
-            
+
             User user = userOpt.get();
             String userRole = user.getRoleName();
-            
+
             // 4. 獲取角色設定
             Optional<Role> roleOpt = roleRepository.findById(userRole);
             if (!roleOpt.isPresent()) {
                 System.out.println("角色不存在：" + userRole);
                 return null; // 角色不存在
             }
-            
+
             Role role = roleOpt.get();
             long currentUsers = activeSessionRepository.count();
-            
+
             // 5. 檢查是否可以登入（使用數據庫配置的最大用戶數）
             if (canUserLogin(userRole, role, currentUsers)) {
                 String sessionId = UUID.randomUUID().toString();
                 ActiveSession newSession = new ActiveSession(sessionId, userId, userRole, extension, LocalDateTime.now(), LocalDateTime.now());
                 activeSessionRepository.save(newSession);
-                
+
                 System.out.println("用戶登入成功：" + userId + "，會話ID：" + sessionId + "，當前用戶數：" + (currentUsers + 1) + "/" + getMaxConcurrentUsers());
                 return sessionId;
             } else {
@@ -197,20 +197,20 @@ public class LicenseService {
             return null;
         }
     }
-    
+
     /**
      * 檢查用戶是否可以登入
      */
     private boolean canUserLogin(String userRole, Role role, long currentUsers) {
         int maxConcurrentUsers = getMaxConcurrentUsers(); // 使用數據庫配置
-        
+
         List<ActiveSession> sessions = activeSessionRepository.findAll();
         long directorCount = sessions.stream().filter(s -> "director".equals(s.getUserRole())).count();
         long staffCount = sessions.stream().filter(s -> "staff".equals(s.getUserRole())).count();
-        
+
         Role directorRole = roleRepository.findById("director").orElse(null);
         int guaranteedForDirector = (directorRole != null) ? directorRole.getGuaranteedLicenses() : 2;
-        
+
         if ("director".equals(userRole)) {
             // Director 可以無限使用，但受到總體限制
             return currentUsers < maxConcurrentUsers;
@@ -229,7 +229,7 @@ public class LicenseService {
     public void releaseLicense(String sessionId) {
         activeSessionRepository.deleteById(sessionId);
     }
-    
+
     /**
      * 獲取用戶角色
      */
@@ -238,7 +238,7 @@ public class LicenseService {
                 .map(User::getRoleName)
                 .orElse("staff"); // 預設為 staff
     }
-    
+
     /**
      * 檢查會話是否有效（用於自動登出檢查）
      */
@@ -248,20 +248,20 @@ public class LicenseService {
             if (!isLicenseEnabled()) {
                 return false;
             }
-            
+
             // 2. 檢查授權是否已過期
             if (isLicenseExpired()) {
                 return false;
             }
-            
+
             // 3. 檢查會話是否存在
             Optional<ActiveSession> sessionOpt = activeSessionRepository.findById(sessionId);
             if (!sessionOpt.isPresent()) {
                 return false;
             }
-            
+
             ActiveSession session = sessionOpt.get();
-            
+
             // 4. 檢查會話是否超時（假設10分鐘無心跳就超時）
             LocalDateTime now = LocalDateTime.now();
             LocalDateTime lastHeartbeat = session.getLastHeartbeatTime();
@@ -270,14 +270,14 @@ public class LicenseService {
                 activeSessionRepository.deleteById(sessionId);
                 return false;
             }
-            
+
             return true;
         } catch (Exception e) {
             System.err.println("檢查會話狀態時發生錯誤：" + e.getMessage());
             return false;
         }
     }
-    
+
     /**
      * 獲取用戶的會話ID（根據用戶ID）
      */
@@ -289,9 +289,9 @@ public class LicenseService {
                 .findFirst()
                 .orElse(null);
     }
-    
+
     // ===== 管理功能方法 =====
-    
+
     /**
      * 更新最大併發用戶數
      */
@@ -311,7 +311,7 @@ public class LicenseService {
             return false;
         }
     }
-    
+
     /**
      * 更新授權到期時間
      */
@@ -331,7 +331,7 @@ public class LicenseService {
             return false;
         }
     }
-    
+
     /**
      * 設置授權系統啟用狀態
      */
@@ -351,7 +351,7 @@ public class LicenseService {
             return false;
         }
     }
-    
+
     /**
      * 獲取完整的授權狀態資訊
      */
@@ -359,40 +359,40 @@ public class LicenseService {
         try {
             StringBuilder status = new StringBuilder();
             status.append("=== 授權系統狀態 ===\n");
-            
+
             // 基本配置信息
             int maxUsers = getMaxConcurrentUsers();
             boolean enabled = isLicenseEnabled();
             boolean expired = isLicenseExpired();
-            
+
             status.append("系統狀態: ").append(enabled ? "啟用" : "停用").append("\n");
             status.append("授權狀態: ").append(expired ? "已過期" : "有效").append("\n");
             status.append("最大併發用戶數: ").append(maxUsers).append("\n");
-            
+
             // 到期時間
             Optional<LicenseConfiguration> expiryConfig = licenseConfigRepository.findByConfigKey(CONFIG_LICENSE_EXPIRY_DATE);
             if (expiryConfig.isPresent()) {
                 LocalDateTime expiryDate = expiryConfig.get().getDateTimeValue();
                 status.append("授權到期時間: ").append(expiryDate != null ? expiryDate : "未設置").append("\n");
             }
-            
+
             // 當前用戶統計
             long currentUsers = activeSessionRepository.count();
             List<ActiveSession> sessions = activeSessionRepository.findAll();
             long directorCount = sessions.stream().filter(s -> "director".equals(s.getUserRole())).count();
             long staffCount = sessions.stream().filter(s -> "staff".equals(s.getUserRole())).count();
-            
+
             status.append("\n=== 當前用戶統計 ===\n");
             status.append("總用戶數: ").append(currentUsers).append("/").append(maxUsers).append("\n");
             status.append("Director 用戶: ").append(directorCount).append("\n");
             status.append("Staff 用戶: ").append(staffCount).append("\n");
-            
+
             // 配置更新時間
             status.append("\n=== 配置更新時間 ===\n");
             for (LicenseConfiguration config : licenseConfigRepository.findAll()) {
                 status.append(config.getConfigKey()).append(": ").append(config.getLastUpdated()).append("\n");
             }
-            
+
             return status.toString();
         } catch (Exception e) {
             return "獲取授權狀態失敗：" + e.getMessage();

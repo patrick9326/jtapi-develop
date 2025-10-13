@@ -49,25 +49,25 @@ public class UuiController {
     public Map<String, Object> testUuiData(@RequestParam String extension) {
         // 創建測試用的 UUI 資料 (模擬來電的客戶資訊，包含姓名欄位)
         String testData = "id=CUST12345;name=張三;queue=SALES;lang=ZH-TW;ivr_path=/main/sales/vip;ticket_id=TKT789";
-        
+
         // 將測試資料轉為HEX格式 (模擬真實的UUI資料傳輸)
         StringBuilder hexString = new StringBuilder();
         for (byte b : testData.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
             hexString.append(String.format("%02x", b));
         }
-        
+
         // 使用 UuiService 的 UuiData 類來處理測試資料
         UuiService.UuiData testUuiData = new UuiService.UuiData(hexString.toString());
-        
+
         // 儲存測試資料到服務中
         uuiService.getUuiStore().put(extension, testUuiData);
-        
+
         Map<String, Object> response = new HashMap<>();
         response.put("status", "success");
         response.put("message", "已為分機 " + extension + " 創建測試 UUI 資料");
         response.put("testData", testData);
         response.put("parsedFields", testUuiData.parsedFields);
-        
+
         return response;
     }
 
@@ -78,11 +78,11 @@ public class UuiController {
     @PostMapping("/clear")
     public Map<String, Object> clearUuiData(@RequestParam String extension) {
         uuiService.clearUuiData(extension);
-        
+
         Map<String, Object> response = new HashMap<>();
         response.put("status", "success");
         response.put("message", "已清除分機 " + extension + " 的 UUI 資料");
-        
+
         return response;
     }
 
@@ -99,11 +99,11 @@ public class UuiController {
             for (byte b : testData.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
                 hexString.append(String.format("%02x", b));
             }
-            
+
             // 直接儲存到 UUI 服務中（模擬後端處理）
             UuiService.UuiData testUuiData = new UuiService.UuiData(hexString.toString());
             uuiService.getUuiStore().put(extension, testUuiData);
-            
+
             Map<String, Object> response = new HashMap<>();
             response.put("status", "success");
             response.put("message", "後端 UUI 處理測試完成");
@@ -111,7 +111,7 @@ public class UuiController {
             response.put("testData", testData);
             response.put("parsedFields", testUuiData.parsedFields);
             response.put("note", "現在您可以呼叫 /api/uui/data?extension=" + extension + " 來獲取資料");
-            
+
             return response;
         } catch (Exception e) {
             Map<String, Object> response = new HashMap<>();

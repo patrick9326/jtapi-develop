@@ -109,6 +109,104 @@
             <scope>system</scope>
             <systemPath>${basedir}/lib/servlet-api-2.5-6.1.1.jar</systemPath>
         </dependency>
+
+        <!-- DMCC SDK Dependencies -->
+        <dependency>
+            <groupId>com.avaya.dmcc</groupId>
+            <artifactId>api</artifactId>
+            <version>7.1</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/api.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya.dmcc</groupId>
+            <artifactId>client-media-stack</artifactId>
+            <version>7.1</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/client-media-stack.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya</groupId>
+            <artifactId>avaya-common</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/avaya-common.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya</groupId>
+            <artifactId>avaya-common-logging</artifactId>
+            <version>0.0.4</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/avaya-common-logging-0.0.4.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>commons-logging</groupId>
+            <artifactId>commons-logging</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/commons-logging.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya</groupId>
+            <artifactId>avaya-castor-override</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/avaya-castor-override.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>org.codehaus.castor</groupId>
+            <artifactId>castor-xml</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/castor-1.0-xml.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya</groupId>
+            <artifactId>proxy</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/proxy.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>xerces</groupId>
+            <artifactId>xercesImpl</artifactId>
+            <version>2.9.1</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/xerces-J_2.9.1.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>javax.mail</groupId>
+            <artifactId>mail</artifactId>
+            <version>1.4</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/mail.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>javax.activation</groupId>
+            <artifactId>activation</artifactId>
+            <version>1.1</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/activation.jar</systemPath>
+        </dependency>
+
+        <!-- Azure Speech SDK -->
+        <dependency>
+            <groupId>com.microsoft.cognitiveservices.speech</groupId>
+            <artifactId>client-sdk</artifactId>
+            <version>1.38.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/azure-speech-sdk.jar</systemPath>
+        </dependency>
     </dependencies>
 
     <build>

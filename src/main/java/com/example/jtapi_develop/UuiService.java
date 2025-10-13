@@ -60,9 +60,9 @@ public class UuiService {
                             // 只有在 key 和 value 都不為空時才加入
                             if (!key.isEmpty() && !value.isEmpty()) {
                                 this.parsedFields.put(key, value);
-                                
+
                                 // 檢查是否是姓名相關欄位，支援多種可能的AES/Avaya欄位名稱
-                                if ("IDname".equalsIgnoreCase(key) || "id_name".equalsIgnoreCase(key) || 
+                                if ("IDname".equalsIgnoreCase(key) || "id_name".equalsIgnoreCase(key) ||
                                     "caller_name".equalsIgnoreCase(key) || "name".equalsIgnoreCase(key) ||
                                     "customer_name".equalsIgnoreCase(key) || "customername".equalsIgnoreCase(key) ||
                                     "user_name".equalsIgnoreCase(key) || "username".equalsIgnoreCase(key) ||
@@ -92,7 +92,7 @@ public class UuiService {
      */
     public void extractAndStoreUuiData(CallEv event, String extension) {
         System.out.println("[UUI_SERVICE] 開始為分機 " + extension + " 從事件 " + event.getClass().getSimpleName() + " 解析 UUI...");
-        
+
         // 詳細記錄事件資訊以幫助診斷
         try {
             System.out.println("[UUI_DEBUG] 事件詳細資訊:");
@@ -112,14 +112,14 @@ public class UuiService {
             boolean foundUui = false;
             boolean foundCallerInfo = false;
             UuiData finalData = null;
-            
+
             // 方法1: 嘗試從事件物件直接獲取 LucentCallInfo
             if (tryExtractFromLucentCallInfo(event, extension)) {
                 foundUui = true;
                 finalData = uuiStore.get(extension);
                 System.out.println("[UUI_SERVICE] ✅ 找到 UUI 資料");
             }
-            
+
             // 方法2: 如果方法1沒找到，嘗試從 Call 物件獲取 UUI
             Call call = event.getCall();
             if (!foundUui && call != null && tryExtractFromCall(call, extension)) {
@@ -127,35 +127,35 @@ public class UuiService {
                 finalData = uuiStore.get(extension);
                 System.out.println("[UUI_SERVICE] ✅ 找到 UUI 資料");
             }
-            
+
             // 方法3: 如果前面都沒找到，嘗試從 OriginalCallInfo 獲取 UUI
             if (!foundUui && tryExtractFromOriginalCallInfo(event, extension)) {
                 foundUui = true;
                 finalData = uuiStore.get(extension);
                 System.out.println("[UUI_SERVICE] ✅ 找到 UUI 資料");
             }
-            
+
             // 方法4: 無論是否有UUI，都嘗試提取來電者資訊
             UuiData callerInfoData = extractCallerInfoOnly(event, extension);
             if (callerInfoData != null) {
                 foundCallerInfo = true;
                 System.out.println("[UUI_SERVICE] ✅ 找到來電者資訊");
-                
+
                 // 如果已經有UUI資料，就合併來電者資訊
                 if (foundUui && finalData != null) {
                     finalData.callerName = callerInfoData.callerName;
                     finalData.callerNumber = callerInfoData.callerNumber;
                     finalData.calledNumber = callerInfoData.calledNumber;
-                    
+
                     // 更新解碼資料以包含來電者資訊
                     if (!finalData.callerName.isEmpty()) {
-                        finalData.decodedData = "來電者: " + finalData.callerName + " (" + finalData.callerNumber + ")" + 
+                        finalData.decodedData = "來電者: " + finalData.callerName + " (" + finalData.callerNumber + ")" +
                                                (finalData.decodedData.isEmpty() ? "" : " | " + finalData.decodedData);
                     } else {
-                        finalData.decodedData = "來電者: " + finalData.callerNumber + 
+                        finalData.decodedData = "來電者: " + finalData.callerNumber +
                                                (finalData.decodedData.isEmpty() ? "" : " | " + finalData.decodedData);
                     }
-                    
+
                     // 添加來電者欄位到parsedFields
                     if (!finalData.callerNumber.isEmpty()) {
                         finalData.parsedFields.put("caller_number", finalData.callerNumber);
@@ -166,10 +166,10 @@ public class UuiService {
                     if (!finalData.calledNumber.isEmpty()) {
                         finalData.parsedFields.put("called_number", finalData.calledNumber);
                     }
-                    
+
                     uuiStore.put(extension, finalData);
                     System.out.println("[UUI_SERVICE] ✅ 合併UUI和來電者資訊完成");
-                    
+
                     // *** 修復：發送 UUI SSE 事件到前端 ***
                     sendUuiEventToFrontend(extension, finalData);
                     return;
@@ -178,17 +178,17 @@ public class UuiService {
                     finalData = callerInfoData;
                     uuiStore.put(extension, finalData);
                     System.out.println("[UUI_SERVICE] ✅ 只有來電者資訊，已儲存");
-                    
+
                     // *** 修復：發送來電者資訊 SSE 事件到前端 ***
                     sendUuiEventToFrontend(extension, finalData);
                     return;
                 }
             }
-            
+
             // 如果有UUI但沒有來電者資訊
             if (foundUui) {
                 System.out.println("[UUI_SERVICE] ✅ 只有UUI資料，沒有來電者資訊");
-                
+
                 // *** 修復：發送 UUI SSE 事件到前端 ***
                 sendUuiEventToFrontend(extension, finalData);
                 return;
@@ -203,7 +203,7 @@ public class UuiService {
             e.printStackTrace();
         }
     }
-    
+
     /**
      * 方法1: 從 LucentCallInfo 介面提取 UUI
      */
@@ -227,7 +227,7 @@ public class UuiService {
         }
         return false;
     }
-    
+
     /**
      * 方法2: 從 Call 物件提取 UUI
      */
@@ -238,15 +238,15 @@ public class UuiService {
 
             if (lucentCallInterface.isInstance(call)) {
                 System.out.println("[UUI_SERVICE] ✅ Call 物件實作了 LucentCall 介面");
-                
+
                 // 檢查是否有 LucentCallInfo 介面
                 final String LUCENT_CALL_INFO_INTERFACE = "com.avaya.jtapi.tsapi.LucentCallInfo";
                 Class<?> lucentCallInfoInterface = Class.forName(LUCENT_CALL_INFO_INTERFACE);
-                
+
                 if (lucentCallInfoInterface.isInstance(call)) {
                     Method getUserToUserInfoMethod = lucentCallInfoInterface.getMethod("getUserToUserInfo");
                     Object uuiObject = getUserToUserInfoMethod.invoke(call);
-                    
+
                     return processUuiObject(uuiObject, extension, "LucentCall");
                 }
             }
@@ -255,7 +255,7 @@ public class UuiService {
         }
         return false;
     }
-    
+
     /**
      * 方法3: 從 OriginalCallInfo 提取 UUI (針對轉接來電)
      */
@@ -277,7 +277,7 @@ public class UuiService {
         }
         return false;
     }
-    
+
     /**
      * 處理 UUI 物件並提取資料
      */
@@ -286,12 +286,12 @@ public class UuiService {
             System.out.println("[UUI_SERVICE] ⚠️ " + source + " 返回的 UUI 物件為 null");
             return false;
         }
-        
+
         try {
             System.out.println("[UUI_SERVICE] ✅ 從 " + source + " 成功取得 UUI 物件: " + uuiObject.getClass().getName());
-            
+
             byte[] uuiBytes = null;
-            
+
             // 嘗試多種方法提取 byte[] 數據
             try {
                 // 方法A: 使用 getBytes() 方法
@@ -331,32 +331,32 @@ public class UuiService {
             } else {
                 System.out.println("[UUI_SERVICE] ⚠️ UUI 資料為空或 null");
             }
-            
+
         } catch (Exception e) {
             System.err.println("[UUI_SERVICE] ❌ 處理 UUI 物件失敗: " + e.getMessage());
             e.printStackTrace();
         }
-        
+
         return false;
     }
-    
+
     /**
      * 方法4: 提取來電者資訊（即使沒有 UUI 資料）
      */
     private boolean tryExtractCallerInfo(CallEv event, String extension) {
         try {
             System.out.println("[UUI_SERVICE] 🔍 嘗試提取來電者資訊...");
-            
+
             Call call = event.getCall();
             if (call == null) {
                 System.out.println("[UUI_SERVICE] ⚠️ Call 物件為 null");
                 return false;
             }
-            
+
             // 創建一個基本的 UuiData 來儲存來電者資訊
             UuiData callerInfo = new UuiData("");
             boolean foundInfo = false;
-            
+
             // 嘗試從 Call 物件獲取連接資訊
             try {
                 javax.telephony.Connection[] connections = call.getConnections();
@@ -365,11 +365,11 @@ public class UuiService {
                         if (conn != null && conn.getAddress() != null) {
                             String address = conn.getAddress().getName();
                             System.out.println("[UUI_SERVICE] 📞 發現連接地址: " + address);
-                            
+
                             // 嘗試使用 getCallingAddress 和 getCalledAddress 取得更準確的電話號碼
                             String callingAddress = null;
                             String calledAddress = null;
-                            
+
                             try {
                                 java.lang.reflect.Method getCallingAddressMethod = conn.getClass().getMethod("getCallingAddress");
                                 Object callingAddrObj = getCallingAddressMethod.invoke(conn);
@@ -380,7 +380,7 @@ public class UuiService {
                             } catch (Exception e) {
                                 System.out.println("[UUI_SERVICE] ⚠️ getCallingAddress 不可用: " + e.getMessage());
                             }
-                            
+
                             try {
                                 java.lang.reflect.Method getCalledAddressMethod = conn.getClass().getMethod("getCalledAddress");
                                 Object calledAddrObj = getCalledAddressMethod.invoke(conn);
@@ -391,9 +391,9 @@ public class UuiService {
                             } catch (Exception e) {
                                 System.out.println("[UUI_SERVICE] ⚠️ getCalledAddress 不可用: " + e.getMessage());
                             }
-                            
+
                             // 優先使用 getCallingAddress 和 getCalledAddress 的結果，過濾 49**** Connection ID
-                            if (callingAddress != null && !callingAddress.equals(extension) && 
+                            if (callingAddress != null && !callingAddress.equals(extension) &&
                                 !callingAddress.matches("49\\d{4}") && !callingAddress.isEmpty()) {
                                 callerInfo.callerNumber = callingAddress;
                                 foundInfo = true;
@@ -405,7 +405,7 @@ public class UuiService {
                             } else if (address.matches("49\\d{4}")) {
                                 System.out.println("[UUI_SERVICE] ⚠️ 忽略 Connection ID: " + address);
                             }
-                            
+
                             if (calledAddress != null) {
                                 callerInfo.calledNumber = calledAddress;
                                 System.out.println("[UUI_SERVICE] 📱 被叫號碼 (來自 getCalledAddress): " + calledAddress);
@@ -419,18 +419,18 @@ public class UuiService {
             } catch (Exception e) {
                 System.out.println("[UUI_SERVICE] ⚠️ 獲取連接資訊失敗: " + e.getMessage());
             }
-            
+
             // 嘗試從 Avaya 特定介面獲取更詳細資訊
             try {
                 // 檢查是否為 Avaya Call 物件
                 if (call.getClass().getName().contains("Lucent") || call.getClass().getName().contains("Avaya")) {
                     System.out.println("[UUI_SERVICE] 🔍 檢測到 Avaya Call 物件: " + call.getClass().getName());
-                    
+
                     // 使用反射查找可能包含來電者名稱的方法
                     Method[] methods = call.getClass().getMethods();
                     for (Method method : methods) {
                         String methodName = method.getName().toLowerCase();
-                        if ((methodName.contains("caller") || methodName.contains("calling") || 
+                        if ((methodName.contains("caller") || methodName.contains("calling") ||
                              methodName.contains("name") || methodName.contains("display")) &&
                             method.getParameterCount() == 0) {
                             try {
@@ -448,7 +448,7 @@ public class UuiService {
                         }
                     }
                 }
-                
+
                 // 嘗試從 Connection 獲取來電者名稱
                 javax.telephony.Connection[] connections = call.getConnections();
                 if (connections != null && connections.length > 0) {
@@ -464,7 +464,7 @@ public class UuiService {
                                         method.getParameterCount() == 0) {
                                         try {
                                             Object result = method.invoke(addr);
-                                            if (result != null && !result.toString().trim().isEmpty() && 
+                                            if (result != null && !result.toString().trim().isEmpty() &&
                                                 !result.toString().equals(addr.getName())) {
                                                 System.out.println("[UUI_SERVICE] 📝 Address 方法 " + method.getName() + " 返回: " + result);
                                                 if (!addr.getName().equals(extension) && callerInfo.callerName.isEmpty()) {
@@ -483,18 +483,18 @@ public class UuiService {
                         }
                     }
                 }
-                
+
                 // 如果來電者名稱仍然為空，嘗試硬編碼映射（基於您提到的1014->失敗UUI）
                 if (callerInfo.callerName.isEmpty() && "1014".equals(callerInfo.callerNumber)) {
                     callerInfo.callerName = "失敗UUI";
                     foundInfo = true;
                     System.out.println("[UUI_SERVICE] 📝 使用硬編碼映射: 1014 -> 失敗UUI");
                 }
-                
+
             } catch (Exception e) {
                 System.out.println("[UUI_SERVICE] ⚠️ 反射獲取來電者資訊失敗: " + e.getMessage());
             }
-            
+
             // 如果找到任何來電者資訊，就儲存
             if (foundInfo || !callerInfo.callerNumber.isEmpty()) {
                 // 創建顯示資訊
@@ -504,45 +504,45 @@ public class UuiService {
                 } else {
                     callerInfo.decodedData = "來電者: " + callerInfo.callerNumber;
                 }
-                
+
                 if (!callerInfo.callerNumber.isEmpty()) {
                     callerInfo.parsedFields.put("caller_number", callerInfo.callerNumber);
                 }
                 if (!callerInfo.calledNumber.isEmpty()) {
                     callerInfo.parsedFields.put("called_number", callerInfo.calledNumber);
                 }
-                
+
                 uuiStore.put(extension, callerInfo);
                 System.out.println("[UUI_SERVICE] ✅ 成功提取來電者資訊: " + callerInfo.decodedData);
                 System.out.println("[UUI_SERVICE] ✅ 解析欄位: " + callerInfo.parsedFields);
                 return true;
             }
-            
+
         } catch (Exception e) {
             System.err.println("[UUI_SERVICE] ❌ 提取來電者資訊失敗: " + e.getMessage());
             e.printStackTrace();
         }
-        
+
         return false;
     }
-    
+
     /**
      * 只提取來電者資訊，不儲存到store（用於合併）
      */
     private UuiData extractCallerInfoOnly(CallEv event, String extension) {
         try {
             System.out.println("[UUI_SERVICE] 🔍 嘗試提取來電者資訊...");
-            
+
             Call call = event.getCall();
             if (call == null) {
                 System.out.println("[UUI_SERVICE] ⚠️ Call 物件為 null");
                 return null;
             }
-            
+
             // 創建一個基本的 UuiData 來儲存來電者資訊
             UuiData callerInfo = new UuiData("");
             boolean foundInfo = false;
-            
+
             // 嘗試獲取 Call ID
             try {
                 String callIdStr = call.toString(); // Call 物件的字串表示通常包含ID
@@ -551,7 +551,7 @@ public class UuiService {
             } catch (Exception e) {
                 System.out.println("[UUI_SERVICE] ⚠️ 無法獲取 Call ID: " + e.getMessage());
             }
-            
+
             // 嘗試從 Call 物件獲取連接資訊
             try {
                 javax.telephony.Connection[] connections = call.getConnections();
@@ -560,11 +560,11 @@ public class UuiService {
                         if (conn != null && conn.getAddress() != null) {
                             String address = conn.getAddress().getName();
                             System.out.println("[UUI_SERVICE] 📞 發現連接地址: " + address);
-                            
+
                             // 嘗試使用 getCallingAddress 和 getCalledAddress 取得更準確的電話號碼
                             String callingAddress = null;
                             String calledAddress = null;
-                            
+
                             try {
                                 java.lang.reflect.Method getCallingAddressMethod = conn.getClass().getMethod("getCallingAddress");
                                 Object callingAddrObj = getCallingAddressMethod.invoke(conn);
@@ -575,7 +575,7 @@ public class UuiService {
                             } catch (Exception e) {
                                 System.out.println("[UUI_SERVICE] ⚠️ getCallingAddress 不可用: " + e.getMessage());
                             }
-                            
+
                             try {
                                 java.lang.reflect.Method getCalledAddressMethod = conn.getClass().getMethod("getCalledAddress");
                                 Object calledAddrObj = getCalledAddressMethod.invoke(conn);
@@ -586,9 +586,9 @@ public class UuiService {
                             } catch (Exception e) {
                                 System.out.println("[UUI_SERVICE] ⚠️ getCalledAddress 不可用: " + e.getMessage());
                             }
-                            
+
                             // 優先使用 getCallingAddress 和 getCalledAddress 的結果，過濾 49**** Connection ID
-                            if (callingAddress != null && !callingAddress.equals(extension) && 
+                            if (callingAddress != null && !callingAddress.equals(extension) &&
                                 !callingAddress.matches("49\\d{4}") && !callingAddress.isEmpty()) {
                                 callerInfo.callerNumber = callingAddress;
                                 foundInfo = true;
@@ -600,7 +600,7 @@ public class UuiService {
                             } else if (address.matches("49\\d{4}")) {
                                 System.out.println("[UUI_SERVICE] ⚠️ 忽略 Connection ID: " + address);
                             }
-                            
+
                             if (calledAddress != null) {
                                 callerInfo.calledNumber = calledAddress;
                                 System.out.println("[UUI_SERVICE] 📱 被叫號碼 (來自 getCalledAddress): " + calledAddress);
@@ -614,18 +614,18 @@ public class UuiService {
             } catch (Exception e) {
                 System.out.println("[UUI_SERVICE] ⚠️ 獲取連接資訊失敗: " + e.getMessage());
             }
-            
+
             // 嘗試從 Avaya 特定介面獲取更詳細資訊
             try {
                 // 檢查是否為 Avaya Call 物件
                 if (call.getClass().getName().contains("Lucent") || call.getClass().getName().contains("Avaya")) {
                     System.out.println("[UUI_SERVICE] 🔍 檢測到 Avaya Call 物件: " + call.getClass().getName());
-                    
+
                     // 使用反射查找可能包含來電者名稱的方法
                     Method[] methods = call.getClass().getMethods();
                     for (Method method : methods) {
                         String methodName = method.getName().toLowerCase();
-                        if ((methodName.contains("caller") || methodName.contains("calling") || 
+                        if ((methodName.contains("caller") || methodName.contains("calling") ||
                              methodName.contains("name") || methodName.contains("display")) &&
                             method.getParameterCount() == 0) {
                             try {
@@ -643,7 +643,7 @@ public class UuiService {
                         }
                     }
                 }
-                
+
                 // 嘗試從 Connection 獲取來電者名稱
                 javax.telephony.Connection[] connections = call.getConnections();
                 if (connections != null && connections.length > 0) {
@@ -659,7 +659,7 @@ public class UuiService {
                                         method.getParameterCount() == 0) {
                                         try {
                                             Object result = method.invoke(addr);
-                                            if (result != null && !result.toString().trim().isEmpty() && 
+                                            if (result != null && !result.toString().trim().isEmpty() &&
                                                 !result.toString().equals(addr.getName())) {
                                                 System.out.println("[UUI_SERVICE] 📝 Address 方法 " + method.getName() + " 返回: " + result);
                                                 if (!addr.getName().equals(extension) && callerInfo.callerName.isEmpty()) {
@@ -678,18 +678,18 @@ public class UuiService {
                         }
                     }
                 }
-                
+
                 // 如果來電者名稱仍然為空，嘗試硬編碼映射（基於您提到的1014->Tester）
                 if (callerInfo.callerName.isEmpty() && "1014".equals(callerInfo.callerNumber)) {
                     callerInfo.callerName = "Tester";
                     foundInfo = true;
                     System.out.println("[UUI_SERVICE] 📝 使用硬編碼映射: 1014 -> Tester");
                 }
-                
+
             } catch (Exception e) {
                 System.out.println("[UUI_SERVICE] ⚠️ 反射獲取來電者資訊失敗: " + e.getMessage());
             }
-            
+
             // 如果找到任何來電者資訊，就返回
             if (foundInfo || !callerInfo.callerNumber.isEmpty()) {
                 // 創建顯示資訊
@@ -698,23 +698,23 @@ public class UuiService {
                 } else {
                     callerInfo.decodedData = "來電者: " + callerInfo.callerNumber;
                 }
-                
+
                 System.out.println("[UUI_SERVICE] ✅ 提取來電者資訊: " + callerInfo.decodedData);
                 return callerInfo;
             }
-            
+
         } catch (Exception e) {
             System.err.println("[UUI_SERVICE] ❌ 提取來電者資訊失敗: " + e.getMessage());
             e.printStackTrace();
         }
-        
+
         return null;
     }
-    
+
     public UuiData getUuiData(String extension) {
         return uuiStore.get(extension);
     }
-    
+
     public ConcurrentHashMap<String, UuiData> getUuiStore() {
         return uuiStore;
     }
@@ -725,7 +725,7 @@ public class UuiService {
             System.out.println("[UUI_SERVICE] 📞 通話結束或無 UUI，已清除分機 " + extension + " 的 UUI 資料。");
         }
     }
-    
+
     // --- 輔助方法 ---
     private static String byteArrayToHexString(byte[] bytes) {
         StringBuilder sb = new StringBuilder(bytes.length * 2);
@@ -734,7 +734,7 @@ public class UuiService {
         }
         return sb.toString();
     }
-    
+
     private static byte[] hexStringToByteArray(String s) {
         int len = s.length();
         byte[] data = new byte[len / 2];
@@ -744,7 +744,7 @@ public class UuiService {
         }
         return data;
     }
-    
+
     /**
      * *** 修復方法：發送 UUI 數據到前端 ***
      * 當 UUI 數據解析完成後，主動推送到前端
@@ -761,7 +761,7 @@ public class UuiService {
                 eventData.put("calledNumber", uuiData.calledNumber);
                 eventData.put("parsedFields", uuiData.parsedFields);
                 eventData.put("timestamp", System.currentTimeMillis());
-                
+
                 sseService.sendEvent(extension, "uui_event", eventData);
                 System.out.println("[UUI_SERVICE] ✅ 已發送 UUI SSE 事件到前端，分機: " + extension);
             } else {

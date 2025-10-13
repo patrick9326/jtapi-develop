@@ -8,17 +8,17 @@ import java.util.Optional;
 
 @Repository
 public interface LicenseConfigurationRepository extends JpaRepository<LicenseConfiguration, String> {
-    
+
     /**
      * 根據配置鍵查找配置
      */
     Optional<LicenseConfiguration> findByConfigKey(String configKey);
-    
+
     /**
      * 檢查配置是否存在
      */
     boolean existsByConfigKey(String configKey);
-    
+
     /**
      * 獲取整數類型配置值，如果不存在則返回默認值
      */

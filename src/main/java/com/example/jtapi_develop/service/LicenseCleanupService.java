@@ -16,13 +16,13 @@ import java.util.List;
 public class LicenseCleanupService {
 
     private static final Logger logger = LoggerFactory.getLogger(LicenseCleanupService.class);
-    
+
     // 定義超時時間（秒），例如超過 46 秒沒有心跳就視為過期
     private static final long SESSION_TIMEOUT_SECONDS = 61;
 
     @Autowired
     private ActiveSessionRepository activeSessionRepository;
-    
+
     @Autowired
     private AgentService agentService;
 
@@ -30,23 +30,23 @@ public class LicenseCleanupService {
     @Scheduled(fixedRate = 15000)
     public void cleanupExpiredSessions() {
         logger.info("Running scheduled license cleanup task...");
-        
+
         LocalDateTime timeoutThreshold = LocalDateTime.now().minusSeconds(SESSION_TIMEOUT_SECONDS);
-        
+
         List<ActiveSession> expiredSessions = activeSessionRepository.findAllByLastHeartbeatTimeBefore(timeoutThreshold);
-        
+
         if (!expiredSessions.isEmpty()) {
             logger.warn("Found {} expired sessions to clean up.", expiredSessions.size());
             for (ActiveSession session : expiredSessions) {
                 String userId = session.getUserId();
                 String sessionId = session.getSessionId();
                 String extension = session.getExtension();
-                
+
                 logger.warn("Removing expired session for user: {}, Session ID: {}, Extension: {}", userId, sessionId, extension);
-                
+
                 // 在刪除授權之前，先嘗試從分機登出 agent
                 logoutAgentFromExtension(extension, userId);
-                
+
                 // 刪除過期的授權記錄
                 activeSessionRepository.delete(session);
             }
@@ -54,7 +54,7 @@ public class LicenseCleanupService {
             logger.info("No expired sessions found.");
         }
     }
-    
+
     /**
      * 根據 extension 登出對應的 agent
      * @param extension 分機號碼
@@ -64,17 +64,17 @@ public class LicenseCleanupService {
         try {
             if (extension != null && !extension.trim().isEmpty()) {
                 logger.info("Attempting to logout agent from extension: {} for user: {}", extension, userId);
-                
+
                 // 調用 AgentService 的登出方法
                 String result = agentService.agentLogout(extension);
                 logger.info("Agent logout result for extension {} (user {}): {}", extension, userId, result);
-                
+
             } else {
                 logger.debug("No extension information available for user: {}, skipping agent logout", userId);
             }
-            
+
         } catch (Exception e) {
-            logger.error("Error occurred while trying to logout agent from extension {} for user {}: {}", 
+            logger.error("Error occurred while trying to logout agent from extension {} for user {}: {}",
                         extension, userId, e.getMessage());
             // 不拋出異常，讓授權清理繼續進行
         }
