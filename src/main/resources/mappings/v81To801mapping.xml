@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapping>
+
+    <!-- XSD changes between 8.1 and 8.1.3 release -->
+    <include href="v813To81mapping.xml" />
+
+    <!-- 8.0.1 does not have ChannelType, drop any ChannelType related field -->
+    <class name="com.avaya.csta.binding.OriginatedEventPrivateData" auto-complete="false">
+        <description>Default mapping for class com.avaya.csta.binding.OriginatedEventPrivateData</description>
+        <map-to xml="OriginatedEventPrivateData" ns-uri="http://www.avaya.com/csta"/>
+        <field name="logicalAgent" type="string" required="false" direct="false" transient="false">
+            <bind-xml name="logicalAgent" node="element" reference="false"/>
+        </field>
+        <field name="userData" type="ch.ecma.csta.binding.UserData" required="false" direct="false" transient="false">
+            <bind-xml name="userData" node="element" reference="false"/>
+        </field>
+        <field name="channelType" type="com.avaya.csta.binding.types.ChannelType" required="false"
+            direct="false" transient="true">
+            <bind-xml name="channelType" node="element" reference="false"/>
+        </field>
+    </class>
+
+</mapping>

@@ -1,4 +1,4 @@
-// Avaya Phone Web Component - Simplified Version
+// Avaya Phone Web Component - Simplified Version - UPDATED v2.0
 class AvayaPhoneComponent extends HTMLElement {
     constructor() {
         super();
@@ -6,6 +6,7 @@ class AvayaPhoneComponent extends HTMLElement {
         
         // State variables
         this.isLoggedIn = false;
+        this.isUuiFetching = false;
         this.agentLoggedIn = false;
         this.agentOnlyLoggedOut = false;
         this.loginInProgress = false; // 防彈跳標記
@@ -25,33 +26,912 @@ class AvayaPhoneComponent extends HTMLElement {
         this.monitorWindowEventsBound = false; // 監聽視窗事件綁定標記
         this.currentConfirmType = null;
         
+        // STT 相關變數
+        this.sttMessages = []; // 用來儲存所有 STT 訊息（舊版，保留向後兼容）
+        this.isSttModalOpen = false; // 追蹤 STT 視窗是否開啟
+        this.lineMessages = {  // 為每條線路儲存獨立的對話紀錄
+            1: [],  // 第一線
+            2: [],  // 第二線
+            3: []   // 第三線
+        };
+        this.currentSelectedLine = 1;  // 目前選中的標籤頁（預設第一線）
+        
         // 多線管理相關變數
         this.serverLinesCache = null;
         this.serverLinesCacheTime = 0;
         this.lastServerLinesCall = 0;
         
+        // 動態檢測 API 基礎 URL
+        this.apiBaseUrl = this.getApiBaseUrl();
+        
+        // 通話狀態管理
+        this.hasActiveCall = false;
+
+        // 活躍線路追蹤
+        this.currentActiveLineId = '';  // 當前活躍線路ID
+
         this.loadContent();
+    }
+    
+    // 更新按鈕狀態基於通話狀態
+    updateButtonStates() {
+        const shadow = this.shadowRoot;
+        if (!shadow) return;
+        
+        const answerBtn = shadow.querySelector('.control-btn.answer');
+        const transferBtn = shadow.querySelector('.control-btn.transfer');
+        
+        if (answerBtn) {
+            if (this.hasActiveCall) {
+                answerBtn.style.opacity = '1';
+                answerBtn.style.cursor = 'pointer';
+                answerBtn.style.pointerEvents = 'auto';
+            } else {
+                answerBtn.style.opacity = '0.5';
+                answerBtn.style.cursor = 'not-allowed';
+                answerBtn.style.pointerEvents = 'none';
+            }
+        }
+        
+        if (transferBtn) {
+            if (this.hasActiveCall) {
+                transferBtn.style.opacity = '1';
+                transferBtn.style.cursor = 'pointer';
+                transferBtn.style.pointerEvents = 'auto';
+            } else {
+                transferBtn.style.opacity = '0.5';
+                transferBtn.style.cursor = 'not-allowed';
+                transferBtn.style.pointerEvents = 'none';
+            }
+        }
+        
+        console.log(`🎮 按鈕狀態更新: 有通話=${this.hasActiveCall}, 接聽按鈕=${this.hasActiveCall ? '啟用' : '禁用'}, 轉接按鈕=${this.hasActiveCall ? '啟用' : '禁用'}`);
+    }
+    
+    getApiBaseUrl() {
+        // 獲取當前腳本的來源 URL
+        const currentScript = document.currentScript || 
+                              Array.from(document.scripts).find(script => 
+                                  script.src.includes('avaya-phone-web-component-v2.js'));
+        
+        if (currentScript && currentScript.src) {
+            const scriptUrl = new URL(currentScript.src);
+            const baseUrl = `${scriptUrl.protocol}//${scriptUrl.host}`;
+            console.log('🌐 Auto-detected API base URL:', baseUrl);
+            return baseUrl;
+        }
+        
+        // 如果無法檢測，回退到相對路徑
+        console.log('⚠️ Could not detect API base URL, using relative paths');
+        return '';
     }
     
     async loadContent() {
         try {
-            // Load the HTML content
-            const response = await fetch('./avaya-phone.html');
-            const html = await response.text();
+            console.log('🚀 Using NEW embedded Web Component v2.6 - Fixed monitor panel alignment!');
+            console.log('📋 Transfer button text: WHITE color on yellow background');
+            console.log('🎨 Monitor panel: Dynamic positioning to top: 80px!');
+            // Embedded HTML content - no external dependency
+            const bodyContent = `
+    <div class="login-container" id="loginContainer">
+        <h1>Avaya 系統登入</h1>
+        <div class="form-group">
+            <label for="extension">控制分機號碼:</label>
+            <input type="text" id="extension" name="extension" value="" placeholder="請輸入分機號碼" required>
+        </div>
+        <div class="form-group">
+            <label for="agentId">Agent 帳號:</label>
+            <input type="text" id="agentId" name="agentId" value="" placeholder="請輸入Agent帳號" required>
+        </div>
+        <button type="button" class="login-btn">登入</button>
+    </div>
+
+    <div class="phone-interface" id="phoneInterface">
+        
+        <div class="control-bar">
+            <div class="control-left">
+                <div class="status-info" id="extensionInfo">分機: --</div>
+                <div class="status-info" id="agentStatusBar">Agent: 未登入</div>
+            </div>
             
-            // Parse HTML
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(html, 'text/html');
+            <div class="control-center">
+                <button class="control-btn answer">接聽</button>
+                <button class="control-btn hangup">掛斷</button>
+                <button class="control-btn dial">撥號</button>
+                
+                <div class="dropdown">
+                    <button class="control-btn transfer">轉接</button>
+                    <div class="dropdown-content" id="transferDropdown">
+                        <a>轉接</a>
+                        <a>諮詢</a>
+                        <a>多方會議</a>
+                    </div>
+                </div>
+                
+                <div class="dropdown">
+                    <button class="control-btn agent" id="agentBtn">Agent 狀態</button>
+                    <div class="dropdown-content" id="agentDropdown">
+                        <a>Manual-in</a>
+                        <a>Auto-in</a>
+                        <a>AUX</a>
+                    </div>
+                </div>
+                
+                <button class="control-btn monitor" id="monitor-btn">監聽</button>
+                <button class="control-btn" style="background: #28a745; color: white;">多線</button>
+                <button class="control-btn stt-log" id="stt-log-btn" style="background: #007bff; color: white;">文字紀錄</button>
+            </div>
             
-            // Extract styles
-            const styles = Array.from(doc.querySelectorAll('style'))
-                .map(style => style.textContent)
-                .join('\n');
+            <div class="control-right">
+                <button class="force-hangup-ghost-btn" id="forceHangupGhostBtn" style="display: none; background: #dc3545; color: white; padding: 10px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 600; margin-right: 10px; animation: blink 1s infinite;" title="清除幽靈通話">🚫 清除幽靈電話</button>
+                <button class="logout-btn-bar">登出</button>
+                <button class="login-agent-btn" id="loginAgentBtn" style="display: none;">登入Agent</button>
+            </div>
+        </div>
+        
+        <!-- 多線控制區域 -->
+        <div id="multilinePanel" style="display: none; position: fixed; top: 80px; left: 50%; transform: translateX(-50%); width: 90%; max-width: 1000px; background: white; padding: 0; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); z-index: 2000;">
+            <div id="linesList" class="lines-container">
+                <!-- 線路會在這裡動態生成 -->
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="dialModal">
+        <div class="modal-content">
+            <h2 id="dialTitle">撥號</h2>
+            <input type="text" class="modal-input" id="dialNumber" placeholder="請輸入要撥打的電話號碼" autofocus>
+            <div style="margin: 15px 0; font-size: 14px; color: #666;">
+                <span id="dialDescription">撥打電話</span>
+            </div>
+            <div>
+                <button class="modal-btn primary">撥號</button>
+                <button class="modal-btn secondary">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="multilineDialModal">
+        <div class="modal-content">
+            <h2 id="multilineDialTitle">撥號</h2>
+            <input type="text" class="modal-input" id="multilineDialNumber" placeholder="請輸入要撥打的電話號碼" autofocus>
+            <div style="margin: 15px 0; font-size: 14px; color: #666;">
+                <span id="multilineDialDescription">撥打電話</span>
+            </div>
+            <div>
+                <button class="modal-btn primary">撥號</button>
+                <button class="modal-btn secondary">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="transferInputModal">
+        <div class="modal-content">
+            <h2 id="transferInputTitle">轉接</h2>
+            <input type="text" class="modal-input" id="transferInputNumber" placeholder="請輸入要轉接的分機號碼" autofocus>
+            <div style="margin: 15px 0; font-size: 14px; color: #666;">
+                <span id="transferInputDescription">轉接電話</span>
+            </div>
+            <div>
+                <button class="modal-btn primary">轉接</button>
+                <button class="modal-btn secondary">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="confirmModal">
+        <div class="modal-content" tabindex="0">
+            <h2 id="confirmTitle">確認操作</h2>
+            <div style="margin: 15px 0; font-size: 14px; color: #666;">
+                <span id="confirmDescription">請確認操作</span>
+            </div>
+            <div>
+                <button class="modal-btn primary">確定</button>
+                <button class="modal-btn secondary">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="monitor-window" id="monitorWindow">
+        <div class="monitor-header" style="padding: 10px; border-bottom: 1px solid #ddd; background: #f8f9fa;">
+            <button class="control-btn" id="stopAllMonitoringBtn" 
+                    style="background: #dc3545; color: white; width: 100%; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px;">
+                🔇 掛斷所有監聽
+            </button>
+        </div>
+        <ul class="extension-list" id="extensionList">
+            <!-- 監聽列表將動態載入 -->
+        </ul>
+    </div>
+
+    <div class="stt-window" id="sttLogModal">
+        <div class="stt-header" id="sttDragHandle">
+            <h2>即時文字紀錄</h2>
+            <button class="stt-close-btn">&times;</button>
+        </div>
+        <div class="stt-tabs">
+            <button class="stt-tab active" data-line="1">第一線</button>
+            <button class="stt-tab" data-line="2">第二線</button>
+            <button class="stt-tab" data-line="3">第三線</button>
+        </div>
+        <div class="stt-chat-window" id="sttChatWindow">
+            <div class="stt-empty-state">連接到分機後，通話內容將在這裡顯示</div>
+        </div>
+    </div>
+            `;
             
-            // Extract body content
-            const bodyContent = doc.body.innerHTML;
+            // Embedded styles - no external dependency
+            const styles = `
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Microsoft JhengHei', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        .login-container {
+            max-width: 400px;
+            margin: 0 auto;
+            padding: 40px 30px;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 15px;
+            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
+            backdrop-filter: blur(10px);
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 1000;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        .login-container h1 {
+            text-align: center;
+            margin-bottom: 30px;
+            color: #333;
+            font-size: 24px;
+            font-weight: 600;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            color: #555;
+            font-weight: 500;
+            font-size: 14px;
+        }
+
+        .form-group input {
+            width: 100%;
+            padding: 12px 15px;
+            border: 2px solid #e1e5e9;
+            border-radius: 8px;
+            font-size: 16px;
+            transition: all 0.3s ease;
+            background: #fff;
+        }
+
+        .form-group input:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        .login-btn {
+            width: 100%;
+            padding: 12px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .login-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 25px rgba(102, 126, 234, 0.3);
+        }
+
+        .login-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .phone-interface {
+            display: none;
+            padding: 20px;
+            min-height: 100vh;
+        }
+
+
+        .control-bar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 80px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            backdrop-filter: blur(15px);
+            border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 50px;
+            z-index: 999;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            overflow: visible; /* 關鍵修正：允許子元素溢出 */
+        }
+
+        .control-left, .control-right {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .control-center {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: nowrap;
+            justify-content: center;
+            overflow-x: auto;
+        }
+
+        .status-info {
+            font-size: 14px;
+            font-weight: 600;
+            color: white;
+            padding: 8px 12px;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 6px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+        }
+
+        .control-btn {
+            padding: 10px 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            white-space: nowrap;
+        }
+
+        .control-btn.answer {
+            background: #28a745;
+            color: white;
+        }
+
+        .control-btn.hangup {
+            background: #dc3545;
+            color: white;
+        }
+
+        .control-btn.dial {
+            background: #17a2b8;
+            color: white;
+        }
+
+        .control-btn.transfer {
+            background: #ffc107;
+            color: white;
+        }
+
+        .control-btn.agent {
+            background: #6f42c1;
+            color: white;
+        }
+
+        .control-btn.monitor {
+            background: #fd7e14;
+            color: white;
+        }
+
+        .control-btn.stt-log {
+            background: #007bff;
+            color: white;
+            font-size: 13px;
+            min-width: 80px;
+        }
+
+        .control-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+        }
+
+        .logout-btn-bar {
+            background: #dc3545;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            font-size: 14px;
+        }
+
+        .logout-btn-bar:hover {
+            background: #c82333;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(220, 53, 69, 0.3);
+        }
+
+        .login-agent-btn {
+            background: #28a745;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            font-size: 14px;
+        }
+
+        .login-agent-btn:hover {
+            background: #218838;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(40, 167, 69, 0.3);
+        }
+
+        .dropdown {
+            position: relative;
+            display: inline-block;
+        }
+
+        .dropdown-content {
+            display: none;
+            position: fixed; /* 改用 fixed 定位，不受父容器限制 */
+            background-color: white;
+            min-width: 120px;
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.15);
+            border-radius: 6px;
+            z-index: 1001;
+            border: 1px solid rgba(0, 0, 0, 0.1);
+            /* top 和 left 將由 JavaScript 動態計算 */
+        }
+
+        .dropdown-content a {
+            color: #333;
+            padding: 12px 16px;
+            text-decoration: none;
+            display: block;
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+            font-size: 14px;
+            border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+        }
+
+        .dropdown-content a:last-child {
+            border-bottom: none;
+        }
+
+        .dropdown-content a:hover {
+            background-color: #f8f9fa;
+        }
+
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 10002;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            backdrop-filter: blur(5px);
+        }
+
+        .modal-content {
+            background-color: white;
+            margin: 15% auto;
+            padding: 30px;
+            border-radius: 10px;
+            width: 400px;
+            text-align: center;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+            max-width: 90%;
+        }
+
+        .modal-input {
+            width: 100%;
+            padding: 12px;
+            margin: 10px 0;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 16px;
+            box-sizing: border-box;
+        }
+
+        .modal-btn {
+            padding: 10px 20px;
+            margin: 5px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .modal-btn.primary {
+            background: #007bff;
+            color: white;
+        }
+
+        .modal-btn.secondary {
+            background: #6c757d;
+            color: white;
+        }
+
+        .monitor-window {
+            display: none;
+            position: fixed;
+            top: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 700px;
+            max-height: 60vh;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+            z-index: 1000;
+            overflow: hidden;
+        }
+
+        .extension-list {
+            list-style: none;
+            max-height: 400px;
+            overflow-y: auto;
+            padding: 0;
+        }
+
+        .extension-item {
+            padding: 15px;
+            border-bottom: 1px solid #eee;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .extension-actions {
+            display: flex;
+            gap: 10px;
+        }
+
+        .action-btn {
+            padding: 6px 12px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            transition: all 0.2s ease;
+        }
+
+        .listen-btn {
+            background: #28a745;
+            color: white;
+        }
+
+        .barge-btn {
+            background: #ffc107;
+            color: #333;
+        }
+
+        .stop-btn {
+            background: #dc3545;
+            color: white;
+        }
+
+        /* STT 視窗容器 - 類似多線面板 */
+        .stt-window {
+            display: none;
+            position: fixed;
+            top: 160px;  /* 修改：從 100px 改為 160px (往下 60px) */
+            left: 50%;  /* 修改：水平置中 */
+            transform: translateX(-50%);  /* 修改：水平置中偏移 */
+            width: 500px;
+            max-width: 90vw;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+            z-index: 2001;
+            pointer-events: auto;
+        }
+
+        /* STT Header 樣式 - 可拖移 */
+        .stt-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border-radius: 10px 10px 0 0;
+            cursor: move;
+            user-select: none;
+        }
+
+        .stt-header h2 {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        .stt-close-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            border-radius: 50%;
+            width: 32px;
+            height: 32px;
+            font-size: 20px;
+            cursor: pointer;
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.2s;
+        }
+
+        .stt-close-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+        }
+
+        /* STT 標籤頁容器 */
+        .stt-tabs {
+            display: flex;
+            background: #f0f0f0;
+            border-bottom: 2px solid #ddd;
+        }
+
+        /* STT 標籤按鈕 */
+        .stt-tab {
+            flex: 1;
+            padding: 12px 20px;
+            background: transparent;
+            border: none;
+            border-bottom: 3px solid transparent;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            color: #666;
+            transition: all 0.3s ease;
+            position: relative;
+        }
+
+        .stt-tab:hover {
+            background: rgba(102, 126, 234, 0.1);
+            color: #667eea;
+        }
+
+        .stt-tab.active {
+            background: white;
+            color: #667eea;
+            border-bottom-color: #667eea;
+            font-weight: 600;
+        }
+
+        .stt-tab.has-messages::after {
+            content: '●';
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            color: #28a745;
+            font-size: 12px;
+        }
+
+        /* STT 對話視窗 */
+        .stt-chat-window {
+            height: 60vh;
+            max-height: 500px;
+            overflow-y: auto;
+            padding: 15px;
+            background-color: #f7f7f7;
+            border-radius: 0 0 10px 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        /* 空狀態提示 */
+        .stt-empty-state {
+            text-align: center;
+            color: #666;
+            font-style: italic;
+            margin-top: 50px;
+        }
+
+        /* 每一條訊息的容器 */
+        .stt-message-item {
+            display: flex;
+            max-width: 80%;
+        }
+
+        /* 客戶訊息 (customer) - 靠左 */
+        .stt-message-item.customer {
+            align-self: flex-start;
+        }
+
+        /* 座席訊息 (agent) - 靠右 */
+        .stt-message-item.agent {
+            align-self: flex-end;
+        }
+
+        /* 訊息泡泡 */
+        .stt-message-bubble {
+            padding: 10px 15px;
+            border-radius: 18px;
+            font-size: 14px;
+            line-height: 1.5;
+            word-wrap: break-word;
+            position: relative;
+        }
+
+        /* 客戶訊息泡泡樣式 */
+        .stt-message-item.customer .stt-message-bubble {
+            background-color: #e4e6eb;
+            color: #050505;
+            border-top-left-radius: 5px;
+        }
+
+        /* 座席訊息泡泡樣式 */
+        .stt-message-item.agent .stt-message-bubble {
+            background-color: #0084ff;
+            color: white;
+            border-top-right-radius: 5px;
+        }
+
+        /* 訊息標籤 */
+        .stt-message-label {
+            font-size: 12px;
+            font-weight: bold;
+            margin-bottom: 4px;
+            opacity: 0.8;
+        }
+
+        /* 時間戳記 */
+        .stt-message-timestamp {
+            font-size: 10px;
+            opacity: 0.6;
+            margin-top: 4px;
+        }
+
+        .lines-container {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 5px;
+            padding: 5px;
+            background: #f8f9fa;
+            min-height: auto;
+            height: auto;
+            border-radius: 10px;
+            width: 100%;
+            max-width: 100%;
+            box-sizing: border-box;
+        }
+
+        .line-item {
+            background: white;
+            border: 2px solid #e9ecef;
+            border-radius: 10px;
+            padding: 15px;
+            height: 60px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            transition: all 0.3s ease;
+            cursor: pointer;
+            box-sizing: border-box;
+            margin: 0;
+        }
+
+        .line-item:hover {
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            transform: translateY(-2px);
+        }
+
+        .line-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            font-weight: bold;
+            color: white;
+            transition: all 0.3s ease;
+        }
+
+        .line-icon.idle {
+            background: #6c757d;
+        }
+
+        .line-icon.ringing {
+            background: #28a745;
+            animation: blink 1s infinite;
+        }
+
+        .line-icon.active {
+            background: #007bff;
+        }
+
+        .line-icon.hold {
+            background: #fd7e14;
+        }
+
+        @keyframes blink {
+            0%, 50% { opacity: 1; }
+            51%, 100% { opacity: 0.3; }
+        }
+
+        .line-info {
+            flex: 1;
+        }
+
+        .line-number {
+            font-weight: bold;
+            font-size: 16px;
+            color: #333;
+            margin-bottom: 5px;
+        }
+
+        .line-status {
+            font-size: 14px;
+            color: #666;
+        }
+
+        .line-actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        .line-btn {
+            padding: 6px 12px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 12px;
+            transition: all 0.2s ease;
+        }
+
+        .line-btn:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+        }
+
+        .line-btn.hangup {
+            background: #dc3545;
+            color: white;
+        }
+
+        .line-btn.hold {
+            background: #fd7e14;
+            color: white;
+        }
+
+        .line-btn.unhold {
+            background: #28a745;
+            color: white;
+        }
+            `;
             
-            // Set Shadow DOM content
+            // Set Shadow DOM content with embedded styles and content
             this.shadowRoot.innerHTML = `
                 <style>
                     :host {
@@ -396,6 +1276,42 @@ class AvayaPhoneComponent extends HTMLElement {
         if (monitorBtn) {
             monitorBtn.addEventListener('click', () => this.toggleMonitor());
         }
+        
+        // STT 按鈕事件
+        const sttLogBtn = shadow.querySelector('#stt-log-btn');
+        console.log('🔍 尋找文字紀錄按鈕:', {
+            found: !!sttLogBtn,
+            element: sttLogBtn,
+            display: sttLogBtn ? sttLogBtn.style.display : 'N/A',
+            visible: sttLogBtn ? sttLogBtn.offsetWidth > 0 && sttLogBtn.offsetHeight > 0 : false
+        });
+        
+        if (sttLogBtn) {
+            sttLogBtn.addEventListener('click', () => {
+                console.log('📝 文字紀錄按鈕被點擊');
+                this.toggleSttLogModal();
+            });
+            console.log('✅ 文字紀錄按鈕事件已綁定');
+        } else {
+            console.error('❌ 找不到文字紀錄按鈕 (#stt-log-btn)');
+        }
+        
+        const sttCloseBtn = shadow.querySelector('.stt-close-btn');
+        if (sttCloseBtn) {
+            sttCloseBtn.addEventListener('click', () => this.toggleSttLogModal());
+        }
+
+        // 綁定 STT 標籤頁切換事件
+        const sttTabs = shadow.querySelectorAll('.stt-tab');
+        sttTabs.forEach(tab => {
+            tab.addEventListener('click', () => {
+                const lineNumber = parseInt(tab.getAttribute('data-line'));
+                this.switchSttTab(lineNumber);
+            });
+        });
+
+        // 啟用 STT 視窗拖移功能
+        this.enableSttWindowDragging();
 
         // Multiline button (identify by text content since it has no unique class)
         const allControlBtns = shadow.querySelectorAll('.control-btn');
@@ -422,6 +1338,12 @@ class AvayaPhoneComponent extends HTMLElement {
         const logoutBtn = shadow.querySelector('.logout-btn-bar');
         if (logoutBtn) {
             logoutBtn.addEventListener('click', () => this.logout());
+        }
+
+        // Force hangup ghost calls button
+        const forceHangupGhostBtn = shadow.querySelector('#forceHangupGhostBtn');
+        if (forceHangupGhostBtn) {
+            forceHangupGhostBtn.addEventListener('click', () => this.clearGhostCalls());
         }
         
         // Modal buttons
@@ -556,6 +1478,32 @@ class AvayaPhoneComponent extends HTMLElement {
         console.log('✅ 事件處理器綁定完成');
     }
     
+    // 前端功能使用追蹤
+    trackFrontendUsage(functionName, details = '') {
+        try {
+            const userInfo = this.currentExtension ? `分機:${this.currentExtension} ${details}` : details;
+            console.log(`📊 [FRONTEND_USAGE] ${functionName} - ${userInfo}`);
+            
+            // 發送追蹤數據到後端
+            fetch(`${this.apiBaseUrl}/api/unified-phone/track-frontend-usage`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    functionName: functionName,
+                    userInfo: userInfo,
+                    timestamp: new Date().toISOString()
+                })
+            }).catch(error => {
+                // 追蹤失敗不影響主要功能
+                console.warn('前端使用追蹤失敗:', error);
+            });
+        } catch (error) {
+            console.warn('前端使用追蹤異常:', error);
+        }
+    }
+
     initializeUI() {
         // Set initial UI state
         const loginContainer = this.shadowRoot.getElementById('loginContainer');
@@ -567,6 +1515,9 @@ class AvayaPhoneComponent extends HTMLElement {
     
     // Core functionality methods
     async login() {
+        // 追蹤前端功能使用
+        this.trackFrontendUsage('login', '用戶開始登入');
+        
         // 防彈跳檢查 - 避免重複點擊
         if (this.loginInProgress) {
             console.log('⚠️ 登入正在進行中，請勿重複點擊');
@@ -594,7 +1545,7 @@ class AvayaPhoneComponent extends HTMLElement {
             // 0. 檢查重複登入
             console.log('0. 檢查是否已有重複登入...');
             const duplicateCheckResponse = await fetch(
-                `/api/license-management/check-duplicate-login?userId=${encodeURIComponent(agentId)}&extension=${encodeURIComponent(extension)}`
+                `${this.apiBaseUrl}/api/license-management/check-duplicate-login?userId=${encodeURIComponent(agentId)}&extension=${encodeURIComponent(extension)}`
             );
             
             if (duplicateCheckResponse.ok) {
@@ -620,7 +1571,7 @@ class AvayaPhoneComponent extends HTMLElement {
             }
 
             console.log('1. 正在申請授權...');
-            const licenseResponse = await fetch('/api/license/login', {
+            const licenseResponse = await fetch(`${this.apiBaseUrl}/api/license/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ userId: agentId, extension: extension })
@@ -658,7 +1609,7 @@ class AvayaPhoneComponent extends HTMLElement {
             this.currentExtension = extension;
             this.currentAgentNumber = agentId;
 
-            const ctiResponse = await fetch('/api/unified-phone/login', {
+            const ctiResponse = await fetch(`${this.apiBaseUrl}/api/unified-phone/login`, {
                 method: 'POST'
             });
             const ctiResult = await ctiResponse.text();
@@ -669,7 +1620,7 @@ class AvayaPhoneComponent extends HTMLElement {
             console.log('✅ CTI 登入成功');
 
             console.log('3. 正在登入 Agent...');
-            const agentResponse = await fetch('/api/agent/login', {
+            const agentResponse = await fetch(`${this.apiBaseUrl}/api/agent/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -692,6 +1643,10 @@ class AvayaPhoneComponent extends HTMLElement {
                 console.log('🚀 登入成功，開始建立SSE連接並刷新畫面...');
                 this.connectToSseEvents();
                 this.startHeartbeat();
+                
+                // 初始化按鈕狀態（登入時還沒有通話）
+                this.hasActiveCall = false;
+                this.updateButtonStates();
                 
                 // 延遲設置為 AUX 狀態，確保所有系統都已初始化
                 setTimeout(async () => {
@@ -724,7 +1679,7 @@ class AvayaPhoneComponent extends HTMLElement {
         try {
             console.log('1. 開始登出流程...');
             if (this.agentLoggedIn && this.currentAgentNumber) {
-                await fetch('/api/agent/logout', {
+                await fetch(`${this.apiBaseUrl}/api/agent/logout`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -740,7 +1695,7 @@ class AvayaPhoneComponent extends HTMLElement {
 
             if (this.currentLicenseSessionId) {
                 console.log('3. 正在釋放授權, Session ID:', this.currentLicenseSessionId);
-                await fetch('/api/license/logout', {
+                await fetch(`${this.apiBaseUrl}/api/license/logout`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ sessionId: this.currentLicenseSessionId })
@@ -752,23 +1707,48 @@ class AvayaPhoneComponent extends HTMLElement {
         } catch (error) {
             console.error('登出過程中發生錯誤:', error);
         } finally {
+            // ✅ 關閉 STT 文字紀錄視窗
+            const sttModal = this.shadowRoot.getElementById('sttLogModal');
+            if (sttModal && this.isSttModalOpen) {
+                sttModal.style.display = 'none';
+                this.isSttModalOpen = false;
+                console.log('✅ STT 文字紀錄視窗已關閉');
+            }
+
+            // 清空 STT 訊息紀錄
+            this.sttMessages = [];
+            this.lineMessages = {
+                1: [],
+                2: [],
+                3: []
+            };
+            console.log('✅ STT 訊息紀錄已清空');
+
             this.shadowRoot.getElementById('loginContainer').style.display = 'block';
             this.shadowRoot.getElementById('phoneInterface').style.display = 'none';
             this.isLoggedIn = false;
             this.agentLoggedIn = false;
             this.agentOnlyLoggedOut = false;
             this.currentAgentNumber = '';
-            
+
             this.shadowRoot.getElementById('extensionInfo').textContent = '分機: --';
             this.shadowRoot.getElementById('agentStatusBar').textContent = 'Agent: 未登入';
-            
+
             console.log('✅ 系統登出完成，介面已重置');
         }
     }
     
     async answer() {
+        // 檢查是否有通話，沒有通話就不執行接聽
+        if (!this.hasActiveCall) {
+            console.log('🚫 沒有來電或進行中的通話，無法執行接聽操作');
+            return;
+        }
+        
+        this.trackFrontendUsage('answer', '接聽電話');
+        
         try {
-            const response = await fetch(`/api/unified-phone/answer?ext=${this.currentExtension}`, { method: 'POST' });
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/answer?ext=${this.currentExtension}`, { method: 'POST' });
             const result = await response.text();
             
             // 接聽成功後，延遲獲取UUI資料
@@ -781,8 +1761,10 @@ class AvayaPhoneComponent extends HTMLElement {
     }
     
     async hangup() {
+        this.trackFrontendUsage('hangup', '掛斷電話');
+        
         try {
-            const response = await fetch(`/api/unified-phone/hangup?ext=${this.currentExtension}`, { method: 'POST' });
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/hangup?ext=${this.currentExtension}`, { method: 'POST' });
             const result = await response.text();
         } catch (error) {
             alert('掛斷失敗: ' + error.message);
@@ -813,8 +1795,11 @@ class AvayaPhoneComponent extends HTMLElement {
     async makeCall() {
         const number = this.shadowRoot.getElementById('dialNumber').value;
         if (number) {
+            // 追蹤前端功能使用
+            this.trackFrontendUsage('dial', `撥號:${number}`);
+            
             try {
-                const response = await fetch(`/api/unified-phone/dial?ext=${this.currentExtension}&number=${number}`, { method: 'POST' });
+                const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/dial?ext=${this.currentExtension}&number=${number}`, { method: 'POST' });
                 const result = await response.text();
                 this.shadowRoot.getElementById('dialNumber').value = '';
                 this.closeDialModal();
@@ -827,13 +1812,27 @@ class AvayaPhoneComponent extends HTMLElement {
     }
     
     toggleTransfer() {
+        // 檢查是否有通話，沒有通話就不開啟轉接選單
+        if (!this.hasActiveCall) {
+            console.log('🚫 沒有進行中的通話，無法使用轉接功能');
+            return;
+        }
+
         const dropdown = this.shadowRoot.getElementById('transferDropdown');
-        if (dropdown) {
+        const transferBtn = this.shadowRoot.querySelector('.control-btn.transfer');
+
+        if (dropdown && transferBtn) {
             const isVisible = dropdown.style.display === 'block';
-            
+
             if (!isVisible) {
                 // 先關閉所有其他彈窗和下拉選單
                 this.closeAllModalsAndDropdowns();
+
+                // 計算按鈕位置，將下拉選單定位在按鈕下方
+                const btnRect = transferBtn.getBoundingClientRect();
+                dropdown.style.top = `${btnRect.bottom + 5}px`;
+                dropdown.style.left = `${btnRect.left}px`;
+
                 // 然後打開轉接下拉選單
                 dropdown.style.display = 'block';
             } else {
@@ -863,15 +1862,15 @@ class AvayaPhoneComponent extends HTMLElement {
         
         switch(type) {
             case 'blind':
-                title = '一段轉接 (盲轉)';
+                title = '轉接';
                 description = '輸入要盲轉的分機號碼';
                 break;
             case 'attended':
-                title = '二段轉接 (諮詢)';
+                title = '諮詢';
                 description = '輸入要轉接的分機號碼';
                 break;
             case 'conference':
-                title = '三方會議';
+                title = '多方會議';
                 description = '輸入第三方參與者號碼';
                 break;
         }
@@ -912,18 +1911,18 @@ class AvayaPhoneComponent extends HTMLElement {
         try {
             switch(this.currentTransferType) {
                 case 'blind': 
-                    transferType = '一段轉接 (盲轉)';
-                    apiEndpoint = `/api/transfer/blind?extension=${this.currentExtension}&target=${target}`;
+                    transferType = '轉接';
+                    apiEndpoint = `${this.apiBaseUrl}/api/transfer/blind?extension=${this.currentExtension}&target=${target}`;
                     break;
                     
                 case 'attended': 
-                    transferType = '開始二段轉接';
-                    apiEndpoint = `/api/transfer/attended/start?extension=${this.currentExtension}&target=${target}`;
+                    transferType = '開始諮詢';
+                    apiEndpoint = `${this.apiBaseUrl}/api/transfer/attended/start?extension=${this.currentExtension}&target=${target}`;
                     break;
                     
                 case 'conference': 
-                    transferType = '三方會議';
-                    apiEndpoint = `/api/conference/start?host=${this.currentExtension}&invited=${target}`;
+                    transferType = '多方會議';
+                    apiEndpoint = `${this.apiBaseUrl}/api/conference/start?host=${this.currentExtension}&invited=${target}`;
                     break;
                     
                 default:
@@ -942,16 +1941,16 @@ class AvayaPhoneComponent extends HTMLElement {
                 return;
             }
             
-            // 對於二轉和三方會議，需要第二步驟確認
+            // 對於諮詢和多方會議，需要第二步驟確認
             console.log('檢查第二步驟:', { currentTransferType: this.currentTransferType });
             
             if (this.currentTransferType === 'attended') {
-                console.log('⏰ 2秒後顯示二轉確認選項');
+                console.log('⏰ 2秒後顯示諮詢確認選項');
                 setTimeout(() => {
                     this.showAttendedTransferOptions();
                 }, 2000);
             } else if (this.currentTransferType === 'conference') {
-                console.log('⏰ 2秒後顯示三方會議確認選項');
+                console.log('⏰ 2秒後顯示多方會議確認選項');
                 setTimeout(() => {
                     this.showConferenceOptions();
                 }, 2000);
@@ -964,11 +1963,11 @@ class AvayaPhoneComponent extends HTMLElement {
     }
 
     showAttendedTransferOptions() {
-        this.openConfirmModal('attended', '二段轉接確認', '目標分機是否已接聽？確定=完成轉接，取消=取消轉接');
+        this.openConfirmModal('attended', '諮詢確認', '目標分機是否已接聽？確定=完成轉接，取消=取消轉接');
     }
 
     showConferenceOptions() {
-        this.openConfirmModal('conference', '三方會議確認', '第三方是否已接聽？確定=建立會議，取消=取消會議');
+        this.openConfirmModal('conference', '多方會議確認', '第三方是否已接聽？確定=建立會議，取消=取消會議');
     }
 
     openConfirmModal(type, title, description) {
@@ -1023,11 +2022,11 @@ class AvayaPhoneComponent extends HTMLElement {
         this.currentTransferType = null;
     }
 
-    // 完成二段轉接
+    // 完成諮詢
     async completeAttendedTransfer() {
         try {
-            console.log('完成二段轉接...');
-            const response = await fetch(`/api/transfer/attended/complete-by-extension?extension=${this.currentExtension}`, { method: 'POST' });
+            console.log('完成諮詢...');
+            const response = await fetch(`${this.apiBaseUrl}/api/transfer/attended/complete-by-extension?extension=${this.currentExtension}`, { method: 'POST' });
             const result = await response.text();
             console.log('完成轉接結果:', result);
         } catch (error) {
@@ -1036,11 +2035,11 @@ class AvayaPhoneComponent extends HTMLElement {
         }
     }
 
-    // 取消二段轉接
+    // 取消諮詢
     async cancelAttendedTransfer() {
         try {
-            console.log('取消二段轉接...');
-            const response = await fetch(`/api/transfer/attended/cancel?extension=${this.currentExtension}`, { method: 'POST' });
+            console.log('取消諮詢...');
+            const response = await fetch(`${this.apiBaseUrl}/api/transfer/attended/cancel?extension=${this.currentExtension}`, { method: 'POST' });
             const result = await response.text();
             console.log('取消轉接結果:', result);
         } catch (error) {
@@ -1049,11 +2048,11 @@ class AvayaPhoneComponent extends HTMLElement {
         }
     }
 
-    // 建立三方會議
+    // 建立多方會議
     async establishConference() {
         try {
-            console.log('建立三方會議...');
-            const response = await fetch(`/api/conference/establish?host=${this.currentExtension}`, { method: 'POST' });
+            console.log('建立多方會議...');
+            const response = await fetch(`${this.apiBaseUrl}/api/conference/establish?host=${this.currentExtension}`, { method: 'POST' });
             const result = await response.text();
             console.log('建立會議結果:', result);
         } catch (error) {
@@ -1062,11 +2061,11 @@ class AvayaPhoneComponent extends HTMLElement {
         }
     }
 
-    // 取消三方會議
+    // 取消多方會議
     async cancelConference() {
         try {
-            console.log('取消三方會議...');
-            const response = await fetch(`/api/conference/cancel?host=${this.currentExtension}`, { method: 'POST' });
+            console.log('取消多方會議...');
+            const response = await fetch(`${this.apiBaseUrl}/api/conference/cancel?host=${this.currentExtension}`, { method: 'POST' });
             const result = await response.text();
             console.log('取消會議結果:', result);
         } catch (error) {
@@ -1077,12 +2076,20 @@ class AvayaPhoneComponent extends HTMLElement {
     
     toggleAgentDropdown() {
         const dropdown = this.shadowRoot.getElementById('agentDropdown');
-        if (dropdown) {
+        const agentBtn = this.shadowRoot.getElementById('agentBtn');
+
+        if (dropdown && agentBtn) {
             const isVisible = dropdown.style.display === 'block';
-            
+
             if (!isVisible) {
                 // 先關閉所有其他彈窗和下拉選單
                 this.closeAllModalsAndDropdowns();
+
+                // 計算按鈕位置，將下拉選單定位在按鈕下方
+                const btnRect = agentBtn.getBoundingClientRect();
+                dropdown.style.top = `${btnRect.bottom + 5}px`;
+                dropdown.style.left = `${btnRect.left}px`;
+
                 // 然後打開Agent下拉選單
                 dropdown.style.display = 'block';
             } else {
@@ -1105,15 +2112,15 @@ class AvayaPhoneComponent extends HTMLElement {
             switch(mode) {
                 case 'manual-in':
                     modeText = 'Manual-in';
-                    apiEndpoint = '/api/agent/manual-in';
+                    apiEndpoint = `${this.apiBaseUrl}/api/agent/manual-in`;
                     break;
                 case 'auto-in':
                     modeText = 'Auto-in';
-                    apiEndpoint = '/api/agent/auto-in';
+                    apiEndpoint = `${this.apiBaseUrl}/api/agent/auto-in`;
                     break;
                 case 'aux':
                     modeText = 'AUX';
-                    apiEndpoint = '/api/agent/aux';
+                    apiEndpoint = `${this.apiBaseUrl}/api/agent/aux`;
                     break;
                 default:
                     alert('未知的Agent模式: ' + mode);
@@ -1158,9 +2165,12 @@ class AvayaPhoneComponent extends HTMLElement {
                 this.closeAllModalsAndDropdowns();
                 // 然後打開監聽視窗
                 monitorWindow.style.display = 'block';
-                // 確保監聽面板在 Shadow DOM 中有正確的層級
+                // 確保監聽面板在 Shadow DOM 中有正確的層級和位置
                 monitorWindow.style.zIndex = '10001'; // 比 avaya-phone 的 z-index: 10000 還高
                 monitorWindow.style.position = 'fixed';
+                monitorWindow.style.top = '80px'; // 與多線面板對齊
+                monitorWindow.style.left = '50%';
+                monitorWindow.style.transform = 'translateX(-50%)';
                 console.log('✅ 監聽視窗已開啟');
                 this.refreshMonitorList();
             } else {
@@ -1358,7 +2368,7 @@ class AvayaPhoneComponent extends HTMLElement {
             console.log(`🔍 開始監聽分機 ${targetExtension}...`);
             
             // 調用監聽 API
-            const response = await fetch(`/api/monitor/start?supervisorExtension=${this.currentExtension}&targetExtension=${targetExtension}`, {
+            const response = await fetch(`${this.apiBaseUrl}/api/monitor/start?supervisorExtension=${this.currentExtension}&targetExtension=${targetExtension}`, {
                 method: 'POST'
             });
             
@@ -1399,7 +2409,7 @@ class AvayaPhoneComponent extends HTMLElement {
             console.log(`🔊 開始闖入分機 ${targetExtension} 的通話...`);
             
             // 調用闖入 API
-            const response = await fetch(`/api/monitor/barge-in?supervisorExtension=${this.currentExtension}&targetExtension=${targetExtension}`, {
+            const response = await fetch(`${this.apiBaseUrl}/api/monitor/barge-in?supervisorExtension=${this.currentExtension}&targetExtension=${targetExtension}`, {
                 method: 'POST'
             });
             
@@ -1443,7 +2453,7 @@ class AvayaPhoneComponent extends HTMLElement {
             console.log('🔇 開始掛斷所有監聽...');
             
             // 調用停止監聽 API
-            const response = await fetch(`/api/monitor/stop?supervisorExtension=${this.currentExtension}`, {
+            const response = await fetch(`${this.apiBaseUrl}/api/monitor/stop?supervisorExtension=${this.currentExtension}`, {
                 method: 'POST'
             });
             
@@ -1480,6 +2490,9 @@ class AvayaPhoneComponent extends HTMLElement {
                 // 解析Server狀態並直接更新顯示線路（無閃爍）
                 const linesList = this.shadowRoot.getElementById('linesList');
                 if (linesList) {
+                    // 重新生成 HTML 前重置事件綁定標記，確保新按鈕能正確綁定事件
+                    console.log('🔄 重置多線事件綁定標記，準備重新綁定');
+                    this.multilineEventsBound = false;
                     linesList.innerHTML = this.parseServerLinesToDisplay(serverResult);
                     // 綁定多線控制事件
                     this.bindMultilineControlEvents();
@@ -1487,6 +2500,9 @@ class AvayaPhoneComponent extends HTMLElement {
                 
                 // 同時更新主線條狀態按鈕樣式
                 this.updateMainLineButtonStatus(serverResult);
+                
+                // 檢查是否有通話，沒有通話則自動隱藏 UUI 彈窗
+                this.checkAndHideUuiPopupIfNoCall(serverResult);
                 
             } catch (error) {
                 console.error('❌ 刷新線路失敗:', error);
@@ -1574,7 +2590,7 @@ class AvayaPhoneComponent extends HTMLElement {
         const timestamp = now;
         
         try {
-            const serverResponse = await fetch(`/api/unified-phone/server-lines?ext=${this.currentExtension}&_t=${timestamp}`, { method: 'POST' });
+            const serverResponse = await fetch(`${this.apiBaseUrl}/api/unified-phone/server-lines?ext=${this.currentExtension}&_t=${timestamp}`, { method: 'POST' });
             const serverResult = await serverResponse.text();
             
             // 更新快取
@@ -1752,8 +2768,10 @@ class AvayaPhoneComponent extends HTMLElement {
     bindMultilineControlEvents() {
         // 防止重複綁定
         if (this.multilineEventsBound) {
+            console.log('⚠️ 多線事件已綁定，跳過重複綁定');
             return;
         }
+        console.log('🔗 開始綁定多線控制事件...');
         this.multilineEventsBound = true;
         // 綁定撥號按鈕事件
         const dialBtns = this.shadowRoot.querySelectorAll('.line-btn.dial-btn');
@@ -1842,14 +2860,14 @@ class AvayaPhoneComponent extends HTMLElement {
 
     // 統一關閉所有彈窗和下拉選單的方法
     closeAllModalsAndDropdowns() {
-        // 關閉所有模態框
+        // 關閉所有模態框 (不包括 STT 視窗,因為它是獨立面板)
         const modals = [
             'dialModal',
-            'transferInputModal', 
+            'transferInputModal',
             'confirmModal',
             'multilineDialModal'
         ];
-        
+
         modals.forEach(modalId => {
             const modal = this.shadowRoot.getElementById(modalId);
             if (modal) {
@@ -1895,7 +2913,7 @@ class AvayaPhoneComponent extends HTMLElement {
         const number = prompt('撥號到:');
         if (number) {
             try {
-                const response = await fetch(`/api/unified-phone/dial?ext=${this.currentExtension}&number=${number}`, { 
+                const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/dial?ext=${this.currentExtension}&number=${number}`, { 
                     method: 'GET'
                 });
                 const result = await response.text();
@@ -1952,7 +2970,7 @@ class AvayaPhoneComponent extends HTMLElement {
         if (number && this.currentDialLineNum) {
             try {
                 const lineId = `${this.currentExtension}_L${this.currentDialLineNum}`;
-                const response = await fetch('/api/unified-phone/dial-on-line', {
+                const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/dial-on-line`, {
                     method: 'POST',
                     headers: { 
                         'Content-Type': 'application/json' 
@@ -1987,8 +3005,8 @@ class AvayaPhoneComponent extends HTMLElement {
     async multilineAnswer() {
         try {
             console.log(`📞 接聽來電`);
-            
-            const response = await fetch(`/api/unified-phone/answer?ext=${this.currentExtension}`, {
+
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/answer?ext=${this.currentExtension}`, {
                 method: 'POST'
             });
 
@@ -1997,6 +3015,19 @@ class AvayaPhoneComponent extends HTMLElement {
 
             // 刷新線路狀態
             setTimeout(() => this.refreshLines(), 500);
+
+            // 載入活躍線路的對話紀錄
+            setTimeout(async () => {
+                try {
+                    const logResponse = await fetch(`${this.apiBaseUrl}/api/unified-phone/active-conversation-log?ext=${this.currentExtension}`);
+                    if (logResponse.ok) {
+                        const log = await logResponse.text();
+                        console.log('📖 接聽後載入對話紀錄:', log);
+                    }
+                } catch (err) {
+                    console.warn('⚠️ 載入活躍線路對話紀錄失敗:', err);
+                }
+            }, 800);
         } catch (error) {
             console.error('❌ 接聽失敗:', error);
             alert(`接聽失敗: ${error.message}`);
@@ -2008,7 +3039,7 @@ class AvayaPhoneComponent extends HTMLElement {
         try {
             console.log(`🟠 Hold線路: ${lineId}`);
             
-            const response = await fetch('/api/unified-phone/hold-line', {
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/hold-line`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'
@@ -2034,12 +3065,12 @@ class AvayaPhoneComponent extends HTMLElement {
         }
     }
 
-    // 多線Unhold功能 
+    // 多線Unhold功能
     async multilineUnhold(lineId) {
         try {
             console.log(`🟢 Unhold線路: ${lineId}`);
-            
-            const response = await fetch('/api/unified-phone/unhold-line', {
+
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/unhold-line`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'
@@ -2053,9 +3084,12 @@ class AvayaPhoneComponent extends HTMLElement {
             const result = await response.text();
             console.log('Unhold結果:', result);
 
-            if (result.includes('成功') || result.includes('已取消Hold') || result.includes('已恢復') || result.includes('已Unhold') || result.includes('沒有保持中的線路可以恢復') || result.includes('Unhold操作完成')) {
+            if (result.includes('成功') || result.includes('已取消Hold') || result.includes('已恢復') || result.includes('已Unhold') || result.includes('沒有保持中的線路可以恢復') || result.includes('Unhold操作完成') || result.includes('已經是通話中狀態')) {
                 // 刷新線路狀態
                 setTimeout(() => this.refreshLines(), 500);
+
+                // 載入該線路的對話紀錄並更新 STT 視窗
+                await this.loadConversationLogForLine(lineId);
             } else {
                 alert(`取消Hold失敗: ${result}`);
             }
@@ -2096,7 +3130,7 @@ class AvayaPhoneComponent extends HTMLElement {
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
             
-            const response = await fetch(`/api/unified-phone/hangup-line`, {
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/hangup-line`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'
@@ -2110,7 +3144,7 @@ class AvayaPhoneComponent extends HTMLElement {
             const result = await response.text();
             console.log('掛斷結果:', result);
 
-            if (result.includes('成功') || result.includes('已掛斷')) {
+            if (result.includes('成功') || result.includes('已掛斷') || result.includes('主持人已退出會議')) {
                 // 刷新線路狀態
                 setTimeout(() => this.refreshLines(), 500);
             } else {
@@ -2122,18 +3156,269 @@ class AvayaPhoneComponent extends HTMLElement {
         }
     }
 
+    /**
+     * 強制掛斷指定線路 - 用於清除卡住的幽靈電話
+     */
+    async forceHangupLine(lineId) {
+        try {
+            if (!lineId) {
+                alert('無法強制掛斷：未指定線路ID');
+                return;
+            }
+
+            console.log(`[FORCE_HANGUP] 正在強制掛斷線路: ${lineId}`);
+
+            // 先確認是否要執行強制掛斷
+            const userConfirm = confirm(`確定要強制掛斷線路 ${lineId} 嗎？\n\n這將直接發送 disconnect 指令清除卡住的通話。`);
+            if (!userConfirm) {
+                return;
+            }
+
+            // 使用新的強制掛斷API端點
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/${this.currentExtension}/lines/${lineId}/hangup`, {
+                method: 'DELETE'
+            });
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            }
+
+            const result = await response.text();
+
+            console.log(`[FORCE_HANGUP] 強制掛斷結果:`, result);
+
+            // 顯示結果
+            if (result.includes('成功') || result.includes('已掛斷') || result.includes('disconnect')) {
+                alert(`✅ 強制掛斷成功！\n${result}`);
+            } else if (result.includes('錯誤') || result.includes('失敗')) {
+                alert(`❌ 強制掛斷失敗：\n${result}`);
+            } else {
+                alert(`強制掛斷執行完成：\n${result}`);
+            }
+
+            // 刷新線路狀態
+            setTimeout(() => this.refreshLines(), 500);
+
+        } catch (error) {
+            console.error('[FORCE_HANGUP] 強制掛斷失敗:', error);
+            alert(`❌ 強制掛斷失敗: ${error.message}`);
+        }
+    }
+
+    /**
+     * 顯示幽靈電話清除按鈕
+     */
+    showGhostCallButton() {
+        const ghostBtn = this.shadowRoot.getElementById('forceHangupGhostBtn');
+        if (ghostBtn) {
+            ghostBtn.style.display = 'inline-block';
+            console.log('[GHOST_CALL] ✅ 幽靈電話清除按鈕已顯示');
+        } else {
+            console.warn('[GHOST_CALL] ⚠️ 找不到幽靈電話清除按鈕元素');
+        }
+    }
+
+    /**
+     * 隱藏幽靈電話清除按鈕
+     */
+    hideGhostCallButton() {
+        const ghostBtn = this.shadowRoot.getElementById('forceHangupGhostBtn');
+        if (ghostBtn) {
+            ghostBtn.style.display = 'none';
+            console.log('[GHOST_CALL] ✅ 幽靈電話清除按鈕已隱藏');
+        } else {
+            console.warn('[GHOST_CALL] ⚠️ 找不到幽靈電話清除按鈕元素');
+        }
+    }
+
+    /**
+     * 手動清除幽靈電話
+     */
+    async clearGhostCalls() {
+        this.trackFrontendUsage('clearGhostCalls', '手動清除幽靈電話');
+        
+        try {
+            if (!this.currentExtension) {
+                alert('❌ 請先登入分機');
+                return;
+            }
+
+            console.log('[CLEAR_GHOST_CALLS] 開始手動清除幽靈電話...');
+
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/clear-ghost-calls?ext=${this.currentExtension}`, {
+                method: 'POST'
+            });
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            }
+
+            const result = await response.text();
+            console.log('[CLEAR_GHOST_CALLS] 清除結果:', result);
+
+            // 隱藏按鈕
+            this.hideGhostCallButton();
+
+            // 刷新線路狀態
+            setTimeout(() => this.refreshLines(), 500);
+
+        } catch (error) {
+            console.error('[CLEAR_GHOST_CALLS] 清除失敗:', error);
+        }
+    }
+
     // UUI 彈窗相關方法
+    checkAndHideUuiPopupIfNoCall(serverResult) {
+        try {
+            let hasActiveCalls = false;
+            let allActiveLines = [];
+            
+            if (serverResult) {
+                const lines = serverResult.split('\n');
+                for (let line of lines) {
+                    const connectionMatch = line.match(/連線\s+(\d+)(?:\s*\[LineID:\s*([^\]]+)\])?\s*:\s*(.*)/);
+                    if (connectionMatch) {
+                        const lineNumber = connectionMatch[1];
+                        const lineId = connectionMatch[2];
+                        const connectionInfo = connectionMatch[3];
+                        
+                        // 檢查是否有活躍的通話（包括 TALKING 和 HELD 狀態）
+                        if (connectionInfo && !connectionInfo.includes('IDLE') && connectionInfo.trim() !== '') {
+                            hasActiveCalls = true;
+                            
+                            // 收集所有有通話的線路（包括 HELD 和 TALKING）
+                            const isHeld = connectionInfo.includes('[HELD]');
+                            allActiveLines.push({
+                                lineNumber: lineNumber,
+                                lineId: lineId,
+                                connectionInfo: connectionInfo,
+                                isHeld: isHeld
+                            });
+                        }
+                    }
+                }
+            }
+            
+            // 更新通話狀態
+            this.hasActiveCall = hasActiveCalls;
+            this.updateButtonStates();
+            
+            if (!hasActiveCalls) {
+                console.log('📞 所有線路都沒有通話，自動隱藏 UUI 彈窗');
+                this.hideUuiPopup();
+            } else {
+                console.log(`📞 有 ${allActiveLines.length} 條線路有通話（包括 HELD），保持 UUI 彈窗顯示`);
+                // 顯示所有有通話的線路資訊（包括 HELD 和 TALKING）
+                if (allActiveLines.length > 0) {
+                    this.updateUuiForMultipleLines(allActiveLines);
+                }
+            }
+        } catch (error) {
+            console.error('❌ 檢查通話狀態時發生錯誤:', error);
+        }
+    }
+
+    async updateUuiForMultipleLines(activeLines) {
+        try {
+            console.log(`📞 更新 UUI 彈窗顯示 ${activeLines.length} 條線路的資訊`);
+            
+            // 只調用一次 UUI API 獲取所有資料
+            let uuiResult = null;
+            try {
+                const uuiResponse = await fetch(`${this.apiBaseUrl}/api/uui/data?extension=${this.currentExtension}`, { method: 'POST' });
+                if (uuiResponse.ok) {
+                    uuiResult = await uuiResponse.json();
+                    console.log(`[UUI] 獲取到 UUI 資料:`, uuiResult);
+                }
+            } catch (uuiError) {
+                console.warn(`[UUI] 獲取 UUI 資料失敗:`, uuiError);
+            }
+            
+            let htmlContent = '<div style="max-height: 300px; overflow-y: auto;">';
+            
+            // 為每條活躍線路顯示資訊
+            for (let i = 0; i < activeLines.length; i++) {
+                const activeLine = activeLines[i];
+                
+                // 從連線資訊中提取對方號碼
+                let remoteParty = 'N/A';
+                const remoteMatch = activeLine.connectionInfo.match(/↔\s*([+\d\-\(\)\s]+)/);
+                if (remoteMatch) {
+                    remoteParty = remoteMatch[1].trim();
+                }
+                
+                // 根據當前線路的號碼從 UUI 資料中找對應的名稱
+                let remotePartyName = '暫無名稱資訊';
+                if (uuiResult && uuiResult.status === 'success') {
+                    // 先嘗試從 decodedData 中解析名稱，並根據號碼匹配
+                    if (uuiResult.decodedData) {
+                        // 解析格式：來電者: 名稱 (號碼)
+                        const decodedMatch = uuiResult.decodedData.match(/來電者:\s*([^(]+)\s*\(([^)]+)\)/);
+                        if (decodedMatch) {
+                            const name = decodedMatch[1].trim();
+                            const number = decodedMatch[2].trim();
+                            
+                            // 檢查號碼是否匹配當前線路
+                            if (number === remoteParty || remoteParty.includes(number) || number.includes(remoteParty)) {
+                                remotePartyName = name;
+                            }
+                        }
+                    }
+                    
+                    // 如果 decodedData 沒有找到匹配的，再從 uuiFields 中尋找
+                    if (remotePartyName === '暫無名稱資訊' && uuiResult.uuiFields) {
+                        for (let field of uuiResult.uuiFields) {
+                            if (field.name && (field.name.includes('名稱') || field.name.includes('姓名') || field.name.includes('Name') || field.name.toLowerCase().includes('name'))) {
+                                remotePartyName = field.value || '暫無名稱資訊';
+                                break;
+                            }
+                        }
+                    }
+                }
+                
+                // 根據 HELD 狀態設定不同的顯示樣式
+                const statusIcon = activeLine.isHeld ? '⏸️' : '🔊';
+                const statusText = activeLine.isHeld ? '(保持中)' : '(通話中)';
+                const borderColor = activeLine.isHeld ? '#ffc107' : '#28a745';
+                const backgroundColor = activeLine.isHeld ? '#fff9e6' : '#f9f9f9';
+                
+                // 簡化的通話資訊顯示
+                htmlContent += `
+                    <div style="border: 1px solid ${borderColor}; border-radius: 8px; padding: 15px; margin-bottom: 10px; background: ${backgroundColor};">
+                        <h4 style="margin: 0 0 10px 0; color: #333;">${statusIcon} 通話資訊 ${i + 1} ${statusText}</h4>
+                        <div style="margin-bottom: 8px;"><strong>對方號碼:</strong> ${remoteParty}</div>
+                        <div style="margin-bottom: 8px;"><strong>對方名稱:</strong> ${remotePartyName}</div>
+                    </div>
+                `;
+            }
+            
+            htmlContent += '</div>';
+            
+            // 更新 UUI 彈窗內容
+            this.showUuiPopup(htmlContent);
+            
+        } catch (error) {
+            console.error(`[UUI] 更新多線路 UUI 資料時發生錯誤:`, error);
+        }
+    }
+
     hideUuiPopup() {
         const uuiPopup = this.shadowRoot.getElementById('uuiPopup');
         const uuiContent = this.shadowRoot.getElementById('uuiContent');
         
         if (uuiPopup) {
             uuiPopup.style.display = 'none';
+            uuiPopup.style.visibility = 'hidden'; // 確保隱藏
+            uuiPopup.style.opacity = '0'; // 確保透明
             console.log('✅ UUI 彈窗已關閉');
+        } else {
+            console.warn('⚠️ 嘗試關閉 UUI 彈窗但找不到元素');
         }
         
         if (uuiContent) {
             uuiContent.innerHTML = '正在載入...'; // 重置內容
+        } else {
+            console.warn('⚠️ 嘗試重置 UUI 內容但找不到元素');
         }
     }
 
@@ -2146,25 +3431,40 @@ class AvayaPhoneComponent extends HTMLElement {
             uuiPopup.style.display = 'block';
             uuiPopup.style.zIndex = '10002'; // 比其他面板還高
             uuiPopup.style.position = 'fixed';
+            uuiPopup.style.visibility = 'visible'; // 確保可見性
+            uuiPopup.style.opacity = '1'; // 確保不透明
             
             // 設置內容
             if (data) {
                 uuiContent.innerHTML = data;
+            } else {
+                uuiContent.innerHTML = '正在載入 UUI 資料...';
             }
             
-            console.log('✅ UUI 彈窗已顯示');
+            console.log('✅ UUI 彈窗已顯示，位置:', uuiPopup.style.position, '層級:', uuiPopup.style.zIndex);
         } else {
-            console.error('❌ 找不到 UUI 彈窗元素');
+            console.error('❌ 找不到 UUI 彈窗元素', {
+                uuiPopup: !!uuiPopup,
+                uuiContent: !!uuiContent,
+                shadowRoot: !!this.shadowRoot
+            });
         }
     }
 
     async fetchAndDisplayUuiData(extension) {
+        // 防止重複請求
+        if (this.isUuiFetching) {
+            console.log(`[UUI] 正在獲取 UUI 資料，跳過重複請求`);
+            return;
+        }
+        
+        this.isUuiFetching = true;
         console.log(`[UUI] 開始為分機 ${extension} 獲取 UUI 資料...`);
         
         try {
             // 並行獲取 UUI 資料和線路狀態
             const [uuiResponse, serverLinesResult] = await Promise.all([
-                fetch(`/api/uui/data?extension=${extension}`, { method: 'POST' }),
+                fetch(`${this.apiBaseUrl}/api/uui/data?extension=${extension}`, { method: 'POST' }),
                 this.getServerLines()
             ]);
             
@@ -2279,6 +3579,8 @@ class AvayaPhoneComponent extends HTMLElement {
             }
         } catch (error) {
             console.error(`[UUI] 獲取 UUI 資料時發生錯誤:`, error);
+        } finally {
+            this.isUuiFetching = false;
         }
     }
 
@@ -2330,7 +3632,7 @@ class AvayaPhoneComponent extends HTMLElement {
         this.updateConnectionStatus('connecting');
         
         try {
-            this.eventSource = new EventSource(`/api/unified-phone/events?ext=${this.currentExtension}`);
+            this.eventSource = new EventSource(`${this.apiBaseUrl}/api/unified-phone/events?ext=${this.currentExtension}`);
             console.log('[SSE] EventSource 物件已建立，等待連接...');
             console.log('[SSE] EventSource readyState:', this.eventSource.readyState);
             console.log('[SSE] EventSource url:', this.eventSource.url);
@@ -2352,7 +3654,7 @@ class AvayaPhoneComponent extends HTMLElement {
                 console.log('[SSE] 防抖中，忽略此次事件');
                 return;
             }
-            
+
             this.sseDebounceTimeout = setTimeout(() => {
                 this.sseDebounceTimeout = null;
             }, 500);
@@ -2360,26 +3662,42 @@ class AvayaPhoneComponent extends HTMLElement {
             // 強制接收所有SSE事件，不檢查登入狀態
             // 1. 執行畫面刷新，確保狀態同步 (refreshLines 內部已包含線路狀態檢查)
             this.refreshLines();
-            
-            // 2. 檢查是否是通話結束事件，如果是則立即刷新 Agent 狀態以檢測 ACW
-            if (eventData.eventType === 'DROPPED' || eventData.eventType === 'DISCONNECTED' || 
+
+            // 2. 檢查活躍線路是否變化，如果變化則載入新線路的對話紀錄
+            this.checkAndUpdateActiveLineId();
+
+            // 3. 檢查是否是通話結束事件，如果是則立即刷新 Agent 狀態以檢測 ACW
+            if (eventData.eventType === 'DROPPED' || eventData.eventType === 'DISCONNECTED' ||
                 eventData.eventType === 'CONNECTION_CLEARED') {
                 console.log('[ACW Debug] 通話結束，立即刷新 Agent 狀態');
                 // 延遲一小段時間讓伺服器狀態更新完成
                 setTimeout(() => {
                     this.refreshLines();
                 }, 1000); // 增加延遲時間確保狀態更新
+
+                // 通話結束時，清空當前活躍線路ID
+                this.currentActiveLineId = '';
             }
-            
-            // 3. 接著，只針對特定事件執行額外操作 (例如 UUI 彈窗)
+
+            // 4. 檢查是否是新通話開始事件
+            if (eventData.eventType === 'RINGING' || eventData.eventType === 'CONNECTED' ||
+                eventData.eventType === 'ESTABLISHED') {
+                console.log('📞 新通話開始事件');
+                // 延遲檢查活躍線路，給系統時間更新狀態
+                setTimeout(() => {
+                    this.checkAndUpdateActiveLineId();
+                }, 500);
+            }
+
+            // 5. 接著，只針對特定事件執行額外操作 (例如 UUI 彈窗)
             console.log('[UUI] 檢查事件類型:', eventData.eventType);
-            if (eventData.eventType === 'RINGING' || eventData.eventType === 'CONNECTED' || 
+            if (eventData.eventType === 'RINGING' || eventData.eventType === 'CONNECTED' ||
                 eventData.eventType === 'ESTABLISHED' || eventData.eventType === 'ACTIVE') {
                 // 如果是響鈴、接通或活躍事件，延遲1秒後獲取 UUI 資料
                 setTimeout(() => {
                     this.fetchAndDisplayUuiData(this.currentExtension);
                 }, 1000);
-            } else if (eventData.eventType === 'DROPPED' || eventData.eventType === 'DISCONNECTED' || 
+            } else if (eventData.eventType === 'DROPPED' || eventData.eventType === 'DISCONNECTED' ||
                        eventData.eventType === 'CONNECTION_CLEARED') {
                 // 如果是掛斷事件，隱藏 UUI 彈窗並更新 Agent 狀態
                 this.hideUuiPopup();
@@ -2460,6 +3778,26 @@ class AvayaPhoneComponent extends HTMLElement {
             }
         });
 
+        // 監聽幽靈電話事件
+        this.eventSource.addEventListener('ghost_call_event', (event) => {
+            console.log('%c[SSE] 收到 ghost_call_event!', 'color: #dc3545; font-weight: bold;');
+            const eventData = JSON.parse(event.data);
+            console.log('[SSE] 幽靈電話事件資料:', eventData);
+
+            if (eventData.eventType === 'GHOST_CALL_DETECTED') {
+                // 顯示強制掛斷按鈕
+                console.log('[GHOST_CALL] 檢測到幽靈電話，顯示清除按鈕');
+                this.showGhostCallButton();
+            } else if (eventData.eventType === 'GHOST_CALLS_CLEARED') {
+                // 隱藏強制掛斷按鈕
+                console.log('[GHOST_CALL] 幽靈電話已清除，隱藏清除按鈕');
+                this.hideGhostCallButton();
+            } else if (eventData.eventType === 'NO_GHOST_CALLS') {
+                // 沒有幽靈電話，隱藏按鈕
+                console.log('[GHOST_CALL] 沒有檢測到幽靈電話，隱藏清除按鈕');
+                this.hideGhostCallButton();
+            }
+        });
         
         // 新增：監聽通話狀態變化事件（只在監聽面板開啟時處理）
         this.eventSource.addEventListener('call_status_change', (event) => {
@@ -2490,6 +3828,21 @@ class AvayaPhoneComponent extends HTMLElement {
             console.log('[SSE] 收到連接確認:', event.data);
             const connectionData = JSON.parse(event.data);
             console.log('[SSE] ✅ 連接成功，分機:', connectionData.extension);
+        });
+        
+        // 監聽 STT 事件
+        this.eventSource.addEventListener('stt_message', (event) => {
+            try {
+                console.log('%c[SSE] 收到 stt_message!', 'color: #32cd32; font-weight: bold;');
+                const eventData = JSON.parse(event.data);
+                console.log('[SSE] STT 資料:', eventData);
+                
+                // 呼叫新增訊息的函式
+                this.addSttMessage(eventData.role, eventData.text);
+                
+            } catch (error) {
+                console.error('❗ 解析 STT 事件資料失敗:', error);
+            }
         });
         
         // 監聽心跳事件（用於保持連接活躍）
@@ -2589,7 +3942,7 @@ class AvayaPhoneComponent extends HTMLElement {
         if (!this.agentLoggedIn) return;
         
         try {
-            const response = await fetch(`/api/agent/status?extension=${this.currentExtension}`, { method: 'POST' });
+            const response = await fetch(`${this.apiBaseUrl}/api/agent/status?extension=${this.currentExtension}`, { method: 'POST' });
             const result = await response.text();
             
             console.log('Agent 狀態回應:', result);
@@ -2658,7 +4011,7 @@ class AvayaPhoneComponent extends HTMLElement {
             console.log('💓 Sending heartbeat...', this.currentLicenseSessionId);
             
             // 1. 發送心跳
-            const heartbeatResponse = await fetch('/api/license/heartbeat', {
+            const heartbeatResponse = await fetch(`${this.apiBaseUrl}/api/license/heartbeat`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ sessionId: this.currentLicenseSessionId })
@@ -2669,7 +4022,7 @@ class AvayaPhoneComponent extends HTMLElement {
             }
 
             // 2. 檢查授權狀態
-            const licenseCheckResponse = await fetch(`/api/license-management/check-session?sessionId=${this.currentLicenseSessionId}`);
+            const licenseCheckResponse = await fetch(`${this.apiBaseUrl}/api/license-management/check-session?sessionId=${this.currentLicenseSessionId}`);
             if (licenseCheckResponse.ok) {
                 const licenseStatus = await licenseCheckResponse.json();
                 if (!licenseStatus.valid) {
@@ -2731,7 +4084,7 @@ class AvayaPhoneComponent extends HTMLElement {
     async reloginAgent() {
         try {
             console.log('重新登入Agent...');
-            const agentResponse = await fetch('/api/agent/login', {
+            const agentResponse = await fetch(`${this.apiBaseUrl}/api/agent/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -2795,7 +4148,7 @@ class AvayaPhoneComponent extends HTMLElement {
     async forceLogoutExistingSessions(userId, extension) {
         try {
             console.log('🔄 開始強制清理現有會話...');
-            const response = await fetch('/api/license-management/force-logout', {
+            const response = await fetch(`${this.apiBaseUrl}/api/license-management/force-logout`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ 
@@ -2818,6 +4171,381 @@ class AvayaPhoneComponent extends HTMLElement {
         } catch (error) {
             console.error('❌ 強制清理過程中發生錯誤:', error);
         }
+    }
+    
+    // STT 相關方法
+    
+    // 開關 STT 視窗
+    toggleSttLogModal() {
+        const modal = this.shadowRoot.getElementById('sttLogModal');
+        if (!modal) return;
+
+        this.isSttModalOpen = !this.isSttModalOpen;
+        modal.style.display = this.isSttModalOpen ? 'block' : 'none';
+
+        if (this.isSttModalOpen) {
+            console.log('✅ STT 文字紀錄視窗已開啟');
+            this.renderSttMessages(); // 開啟時渲染一次畫面
+        } else {
+            console.log('✅ STT 文字紀錄視窗已關閉');
+        }
+    }
+
+    // 將新的 STT 訊息加入陣列並更新畫面
+    addSttMessage(direction, text) {
+        console.log(`🎤 [addSttMessage] 收到訊息 - direction: ${direction}, text: ${text}`);
+
+        if (!direction || !text) {
+            console.warn('⚠️ direction 或 text 為空，忽略訊息');
+            return;
+        }
+
+        const message = {
+            direction: direction.toLowerCase(),
+            text: text,
+            timestamp: new Date().toLocaleTimeString('zh-TW')
+        };
+
+        // 將訊息存入陣列（舊版，向後兼容）
+        this.sttMessages.push(message);
+        console.log(`📝 訊息已加入 sttMessages，總數: ${this.sttMessages.length}`);
+
+        // 將訊息加入到當前活躍線路對應的線路編號
+        let lineNumber = this.getLineNumberFromLineId(this.currentActiveLineId);
+        console.log(`🔍 當前活躍線路ID: ${this.currentActiveLineId}, 解析出的線路編號: ${lineNumber}`);
+
+        // 如果無法解析線路編號，預設使用第一線
+        if (lineNumber < 1 || lineNumber > 3) {
+            console.warn(`⚠️ 線路編號 ${lineNumber} 超出範圍，預設使用第一線`);
+            lineNumber = 1;
+        }
+
+        this.lineMessages[lineNumber].push(message);
+        console.log(`✅ 訊息已加入到第 ${lineNumber} 線，該線路訊息總數: ${this.lineMessages[lineNumber].length}`);
+
+        // 更新標籤頁指示器
+        this.updateTabIndicators();
+
+        // 如果視窗是開啟的，就立即更新畫面
+        if (this.isSttModalOpen) {
+            console.log(`📺 STT 視窗開啟中，更新顯示`);
+            this.renderSttMessages();
+        } else {
+            console.log(`📺 STT 視窗未開啟`);
+        }
+
+        // 將訊息記錄到後端的活躍線路
+        this.logMessageToActiveLine(direction, text);
+    }
+
+    // 將訊息記錄到後端活躍線路
+    async logMessageToActiveLine(direction, text) {
+        try {
+            const label = direction.toLowerCase() === 'customer' ? '對方' : '本地';
+            const timestamp = new Date().toLocaleTimeString('zh-TW');
+            const message = `[${timestamp}] ${label}: ${text}`;
+
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/log-message`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    ext: this.currentExtension,
+                    message: message
+                })
+            });
+
+            if (!response.ok) {
+                console.warn('⚠️ 記錄訊息到線路失敗:', await response.text());
+            } else {
+                const result = await response.text();
+                console.log('✅ 訊息已記錄到線路:', result);
+            }
+        } catch (error) {
+            console.error('❌ 記錄訊息到線路時發生錯誤:', error);
+        }
+    }
+
+    // 載入指定線路的對話紀錄
+    async loadConversationLogForLine(lineId) {
+        try {
+            console.log(`📖 載入線路 ${lineId} 的對話紀錄`);
+
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/conversation-log?ext=${this.currentExtension}&lineId=${lineId}`);
+
+            if (!response.ok) {
+                console.warn('⚠️ 載入對話紀錄失敗:', await response.text());
+                return;
+            }
+
+            const conversationLog = await response.text();
+            console.log(`✅ 載入到的對話紀錄:`, conversationLog);
+
+            // 解析線路編號
+            const lineNumber = this.getLineNumberFromLineId(lineId);
+            if (lineNumber < 1 || lineNumber > 3) {
+                console.warn(`⚠️ 線路編號 ${lineNumber} 超出範圍`);
+                return;
+            }
+
+            // *** 延遲 1 秒後再清空該線路的對話紀錄 ***
+            // 這樣可以讓使用者有時間看到舊的對話紀錄，然後再切換到新的對話
+            console.log(`⏳ 延遲 1 秒後清空第 ${lineNumber} 線的對話紀錄...`);
+            await new Promise(resolve => setTimeout(resolve, 1000));
+
+            // 清空該線路的對話紀錄
+            this.lineMessages[lineNumber] = [];
+            console.log(`🗑️ 已清空第 ${lineNumber} 線的對話紀錄`);
+
+            // 解析對話紀錄並加入到對應線路
+            if (conversationLog && conversationLog.trim() !== '') {
+                const lines = conversationLog.split('\n').filter(line => line.trim() !== '');
+
+                lines.forEach(line => {
+                    // 解析格式：[時間] 標籤: 內容
+                    const match = line.match(/\[([^\]]+)\]\s*(對方|本地):\s*(.+)/);
+                    if (match) {
+                        const timestamp = match[1];
+                        const label = match[2];
+                        const text = match[3];
+                        const direction = label === '對方' ? 'customer' : 'agent';
+
+                        this.lineMessages[lineNumber].push({
+                            direction: direction,
+                            text: text,
+                            timestamp: timestamp
+                        });
+                    }
+                });
+
+                console.log(`✅ 成功載入 ${this.lineMessages[lineNumber].length} 條對話紀錄到第 ${lineNumber} 線`);
+            } else {
+                console.log(`ℹ️ 第 ${lineNumber} 線沒有對話紀錄`);
+            }
+
+            // 更新標籤頁指示器
+            this.updateTabIndicators();
+
+            // 如果 STT 視窗開啟，更新顯示
+            if (this.isSttModalOpen) {
+                this.renderSttMessages();
+            }
+
+        } catch (error) {
+            console.error('❌ 載入對話紀錄時發生錯誤:', error);
+        }
+    }
+
+    // 檢查並更新活躍線路ID，如果變化則載入新線路的對話紀錄
+    async checkAndUpdateActiveLineId() {
+        try {
+            if (!this.currentExtension) {
+                return;
+            }
+
+            // 從後端獲取當前活躍線路ID
+            const response = await fetch(`${this.apiBaseUrl}/api/unified-phone/active-line-id?ext=${this.currentExtension}`);
+
+            if (!response.ok) {
+                console.warn('⚠️ 獲取活躍線路ID失敗');
+                return;
+            }
+
+            const newActiveLineId = await response.text();
+            console.log(`🔍 檢查活躍線路: 目前=${this.currentActiveLineId}, 新的=${newActiveLineId}`);
+
+            // 如果活躍線路ID改變了
+            if (newActiveLineId && newActiveLineId !== this.currentActiveLineId) {
+                console.log(`🔄 活躍線路已變更: ${this.currentActiveLineId} -> ${newActiveLineId}`);
+
+                // 更新當前活躍線路ID
+                this.currentActiveLineId = newActiveLineId;
+
+                // 載入新線路的對話紀錄
+                await this.loadConversationLogForLine(newActiveLineId);
+
+                console.log(`✅ 已切換到線路 ${newActiveLineId} 的對話紀錄`);
+            } else if (!newActiveLineId && this.currentActiveLineId) {
+                // 如果沒有活躍線路了（可能都被hold或掛斷了）
+                console.log('ℹ️ 目前沒有活躍線路');
+                this.currentActiveLineId = '';
+            }
+
+        } catch (error) {
+            console.error('❌ 檢查活躍線路時發生錯誤:', error);
+        }
+    }
+
+    // 渲染所有 STT 訊息到畫面上
+    renderSttMessages() {
+        console.log(`🖼️ [renderSttMessages] 開始渲染，當前選中第 ${this.currentSelectedLine} 線`);
+
+        const chatWindow = this.shadowRoot.getElementById('sttChatWindow');
+        if (!chatWindow) {
+            console.error('❌ 找不到 sttChatWindow 元素');
+            return;
+        }
+
+        // 獲取當前選中標籤頁的訊息
+        const messages = this.lineMessages[this.currentSelectedLine] || [];
+        console.log(`📊 第 ${this.currentSelectedLine} 線有 ${messages.length} 條訊息`);
+
+        if (messages.length === 0) {
+            chatWindow.innerHTML = `<div class="stt-empty-state">第 ${this.currentSelectedLine} 線目前沒有對話紀錄</div>`;
+            console.log(`ℹ️ 第 ${this.currentSelectedLine} 線沒有訊息，顯示空狀態`);
+            return;
+        }
+
+        let html = '';
+        messages.forEach((msg, index) => {
+            // 根據 direction (customer/agent) 決定 class
+            const itemClass = msg.direction;
+            const label = msg.direction === 'customer' ? '對方' : '本地';
+
+            html += `
+                <div class="stt-message-item ${itemClass}">
+                    <div class="stt-message-bubble">
+                        <div class="stt-message-label">${label}</div>
+                        <div>${msg.text}</div>
+                        <div class="stt-message-timestamp">${msg.timestamp}</div>
+                    </div>
+                </div>
+            `;
+        });
+
+        chatWindow.innerHTML = html;
+        console.log(`✅ 已渲染 ${messages.length} 條訊息到畫面`);
+
+        // 自動捲動到最新的訊息
+        chatWindow.scrollTop = chatWindow.scrollHeight;
+    }
+
+    // 清除通話紀錄
+    clearSttLog() {
+        this.sttMessages = [];
+        // 也清除所有線路的對話紀錄
+        this.lineMessages = { 1: [], 2: [], 3: [] };
+        if (this.isSttModalOpen) {
+            this.renderSttMessages();
+            this.updateTabIndicators();
+        }
+    }
+
+    // 切換 STT 標籤頁
+    switchSttTab(lineNumber) {
+        console.log(`🔄 切換到第 ${lineNumber} 線標籤頁`);
+
+        // 更新當前選中的線路編號
+        this.currentSelectedLine = lineNumber;
+
+        // 更新標籤頁樣式
+        const tabs = this.shadowRoot.querySelectorAll('.stt-tab');
+        tabs.forEach(tab => {
+            const tabLineNumber = parseInt(tab.getAttribute('data-line'));
+            if (tabLineNumber === lineNumber) {
+                tab.classList.add('active');
+            } else {
+                tab.classList.remove('active');
+            }
+        });
+
+        // 重新渲染對話內容
+        this.renderSttMessages();
+    }
+
+    // 從 lineId 解析出線路編號（例如 "1420_line_1" -> 1）
+    getLineNumberFromLineId(lineId) {
+        if (!lineId) return 0;
+
+        // 嘗試從 lineId 中提取線路編號
+        // 支持格式: "1420_line_1", "1420_L1", "1420_line1" 等
+        const match = lineId.match(/[_\-](?:line[_\-]?|L)(\d+)$/i);
+        if (match) {
+            return parseInt(match[1]);
+        }
+
+        // 如果無法解析，返回 0
+        console.warn(`⚠️ 無法從 lineId "${lineId}" 解析線路編號`);
+        return 0;
+    }
+
+    // 更新標籤頁指示器（顯示哪些線路有訊息）
+    updateTabIndicators() {
+        const tabs = this.shadowRoot.querySelectorAll('.stt-tab');
+        tabs.forEach(tab => {
+            const lineNumber = parseInt(tab.getAttribute('data-line'));
+            const messages = this.lineMessages[lineNumber] || [];
+
+            if (messages.length > 0) {
+                tab.classList.add('has-messages');
+            } else {
+                tab.classList.remove('has-messages');
+            }
+        });
+    }
+
+    // 啟用 STT 視窗拖移功能
+    enableSttWindowDragging() {
+        const sttWindow = this.shadowRoot.getElementById('sttLogModal');
+        const dragHandle = this.shadowRoot.getElementById('sttDragHandle');
+
+        if (!sttWindow || !dragHandle) {
+            console.warn('⚠️ STT 視窗或拖移把手未找到');
+            return;
+        }
+
+        let isDragging = false;
+        let currentX;  // 修正：原本拼錯成 currenagent
+        let currentY;
+        let initialX;
+        let initialY;
+        let xOffset = 0;
+        let yOffset = 0;
+
+        // 設定拖移游標樣式
+        dragHandle.style.cursor = 'move';
+
+        const handleMouseDown = (e) => {
+            // 如果點擊的是關閉按鈕，不啟動拖移
+            if (e.target.classList.contains('stt-close-btn') || e.target.closest('.stt-close-btn')) {
+                return;
+            }
+
+            initialX = e.clientX - xOffset;  // 修正：原本拼錯成 e.clienagent
+            initialY = e.clientY - yOffset;
+            isDragging = true;
+            dragHandle.style.cursor = 'grabbing';
+            e.preventDefault();
+        };
+
+        const handleMouseMove = (e) => {
+            if (isDragging) {
+                e.preventDefault();
+                currentX = e.clientX - initialX;  // 修正：原本拼錯成 currenagent
+                currentY = e.clientY - initialY;
+                xOffset = currentX;
+                yOffset = currentY;
+
+                // 修改：保持水平置中的同時進行拖移
+                // translateX(-50%) 讓視窗置中，然後再加上拖移偏移
+                sttWindow.style.transform = `translate(calc(-50% + ${currentX}px), ${currentY}px)`;
+            }
+        };
+
+        const handleMouseUp = () => {
+            if (isDragging) {
+                isDragging = false;
+                dragHandle.style.cursor = 'move';
+            }
+        };
+
+        // 綁定事件到 drag handle
+        dragHandle.addEventListener('mousedown', handleMouseDown);
+
+        // 綁定 mousemove 和 mouseup 到 document（這樣拖移到外面也能繼續）
+        document.addEventListener('mousemove', handleMouseMove);
+        document.addEventListener('mouseup', handleMouseUp);
+
+        console.log('✅ STT 視窗拖移功能已啟用');
     }
     
     disconnectedCallback() {

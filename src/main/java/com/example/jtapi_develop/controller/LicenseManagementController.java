@@ -30,16 +30,16 @@ public class LicenseManagementController {
 
     @Autowired
     private LicenseService licenseService;
-    
+
     @Autowired
     private LicenseConfigurationRepository licenseConfigRepository;
-    
+
     @Autowired
     private DataSource dataSource;
-    
+
     @Autowired
     private ActiveSessionRepository activeSessionRepository;
-    
+
     @Autowired
     private AgentService agentService;
 
@@ -96,7 +96,7 @@ public class LicenseManagementController {
 
             LocalDateTime expiryDate = LocalDateTime.parse(expiryDateStr);
             boolean success = licenseService.updateLicenseExpiryDate(expiryDate);
-            
+
             if (success) {
                 return ResponseEntity.ok("授權到期時間已更新為：" + expiryDate.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
             } else {
@@ -194,7 +194,7 @@ public class LicenseManagementController {
     @GetMapping("/check-license")
     public ResponseEntity<Map<String, Object>> checkUserLicense(@RequestParam String userId) {
         Map<String, Object> result = new HashMap<>();
-        
+
         try {
             // 1. 獲取用戶的會話ID
             String sessionId = licenseService.getSessionIdByUserId(userId);
@@ -203,18 +203,18 @@ public class LicenseManagementController {
                 result.put("reason", "用戶未登入或會話不存在");
                 return ResponseEntity.ok(result);
             }
-            
+
             // 2. 檢查會話是否有效
             boolean isValid = licenseService.isSessionValid(sessionId);
             result.put("valid", isValid);
             result.put("sessionId", sessionId);
-            
+
             if (!isValid) {
                 result.put("reason", "授權已失效，請重新登入");
             } else {
                 result.put("reason", "授權有效");
             }
-            
+
             return ResponseEntity.ok(result);
         } catch (Exception e) {
             result.put("valid", false);
@@ -230,18 +230,18 @@ public class LicenseManagementController {
     @GetMapping("/check-session")
     public ResponseEntity<Map<String, Object>> checkSessionLicense(@RequestParam String sessionId) {
         Map<String, Object> result = new HashMap<>();
-        
+
         try {
             boolean isValid = licenseService.isSessionValid(sessionId);
             result.put("valid", isValid);
             result.put("sessionId", sessionId);
-            
+
             if (!isValid) {
                 result.put("reason", "會話已失效，請重新登入");
             } else {
                 result.put("reason", "會話有效");
             }
-            
+
             return ResponseEntity.ok(result);
         } catch (Exception e) {
             result.put("valid", false);
@@ -258,22 +258,22 @@ public class LicenseManagementController {
     public ResponseEntity<String> forceInitDatabase() {
         StringBuilder result = new StringBuilder();
         result.append("=== 強制數據庫初始化 ===\n");
-        
+
         try (Connection conn = dataSource.getConnection()) {
             // 1. 檢查表是否存在
             boolean tableExists = checkTableExists(conn, "LicenseConfiguration");
             result.append("表存在狀態: ").append(tableExists ? "✅ 已存在" : "❌ 不存在").append("\n");
-            
+
             // 2. 如果表不存在，創建表
             if (!tableExists) {
                 createLicenseConfigurationTable(conn);
                 result.append("創建表: ✅ 成功創建 LicenseConfiguration 表\n");
             }
-            
+
             // 3. 插入或更新配置數據
             insertOrUpdateConfigurations(conn);
             result.append("配置數據: ✅ 已初始化/更新\n");
-            
+
             // 4. 驗證數據
             result.append("\n=== 驗證結果 ===\n");
             try (PreparedStatement ps = conn.prepareStatement(
@@ -285,16 +285,16 @@ public class LicenseManagementController {
                           .append(" (").append(rs.getString("description")).append(")\n");
                 }
             }
-            
+
             result.append("\n🎉 數據庫強制初始化完成！");
             return ResponseEntity.ok(result.toString());
-            
+
         } catch (Exception e) {
             result.append("❌ 初始化失敗: ").append(e.getMessage());
             return ResponseEntity.internalServerError().body(result.toString());
         }
     }
-    
+
     /**
      * 數據庫診斷
      * GET /api/license-management/db-diagnosis
@@ -303,18 +303,18 @@ public class LicenseManagementController {
     public ResponseEntity<String> databaseDiagnosis() {
         StringBuilder diagnosis = new StringBuilder();
         diagnosis.append("=== 數據庫診斷報告 ===\n");
-        
+
         try (Connection conn = dataSource.getConnection()) {
             // 連接信息
             diagnosis.append("數據庫連接: ✅ 正常\n");
             diagnosis.append("數據庫URL: ").append(conn.getMetaData().getURL()).append("\n");
             diagnosis.append("數據庫產品: ").append(conn.getMetaData().getDatabaseProductName()).append("\n");
             diagnosis.append("數據庫版本: ").append(conn.getMetaData().getDatabaseProductVersion()).append("\n");
-            
+
             // 檢查表
             boolean tableExists = checkTableExists(conn, "LicenseConfiguration");
             diagnosis.append("\nLicenseConfiguration表: ").append(tableExists ? "✅ 存在" : "❌ 不存在").append("\n");
-            
+
             if (tableExists) {
                 // 檢查數據
                 try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM LicenseConfiguration")) {
@@ -324,7 +324,7 @@ public class LicenseManagementController {
                         diagnosis.append("配置記錄數量: ").append(count).append("\n");
                     }
                 }
-                
+
                 // 列出所有配置
                 try (PreparedStatement ps = conn.prepareStatement(
                         "SELECT configKey, configValue, lastUpdated FROM LicenseConfiguration ORDER BY configKey")) {
@@ -337,7 +337,7 @@ public class LicenseManagementController {
                     }
                 }
             }
-            
+
             // JPA Repository 測試
             try {
                 long jpaCount = licenseConfigRepository.count();
@@ -345,15 +345,15 @@ public class LicenseManagementController {
             } catch (Exception e) {
                 diagnosis.append("\nJPA Repository測試: ❌ 失敗 - ").append(e.getMessage()).append("\n");
             }
-            
+
             return ResponseEntity.ok(diagnosis.toString());
-            
+
         } catch (Exception e) {
             diagnosis.append("❌ 診斷失敗: ").append(e.getMessage());
             return ResponseEntity.internalServerError().body(diagnosis.toString());
         }
     }
-    
+
     // 私有方法
     private boolean checkTableExists(Connection conn, String tableName) throws Exception {
         try (PreparedStatement ps = conn.prepareStatement(
@@ -363,7 +363,7 @@ public class LicenseManagementController {
             return rs.next() && rs.getInt(1) > 0;
         }
     }
-    
+
     private void createLicenseConfigurationTable(Connection conn) throws Exception {
         String createTableSQL = """
             CREATE TABLE LicenseConfiguration (
@@ -373,33 +373,33 @@ public class LicenseManagementController {
                 lastUpdated DATETIME2 DEFAULT GETDATE()
             )
             """;
-        
+
         try (PreparedStatement ps = conn.prepareStatement(createTableSQL)) {
             ps.executeUpdate();
         }
     }
-    
+
     private void insertOrUpdateConfigurations(Connection conn) throws Exception {
         String mergeSQL = """
             MERGE LicenseConfiguration AS target
             USING (VALUES (?, ?, ?)) AS source (configKey, configValue, description)
             ON target.configKey = source.configKey
-            WHEN MATCHED THEN 
-                UPDATE SET configValue = source.configValue, 
-                          description = source.description, 
+            WHEN MATCHED THEN
+                UPDATE SET configValue = source.configValue,
+                          description = source.description,
                           lastUpdated = GETDATE()
             WHEN NOT MATCHED THEN
                 INSERT (configKey, configValue, description, lastUpdated)
                 VALUES (source.configKey, source.configValue, source.description, GETDATE())
             """;
-        
+
         // 配置數據
         String[][] configs = {
             {"MAX_CONCURRENT_USERS", "30", "最大併發用戶數量限制"},
             {"LICENSE_EXPIRY_DATE", "2026-09-05T13:00:00", "授權系統到期時間"},
             {"LICENSE_ENABLED", "true", "是否啟用授權檢查"}
         };
-        
+
         for (String[] config : configs) {
             try (PreparedStatement ps = conn.prepareStatement(mergeSQL)) {
                 ps.setString(1, config[0]);
@@ -409,27 +409,27 @@ public class LicenseManagementController {
             }
         }
     }
-    
+
     /**
      * 檢查重複登入 - 在實際登入前檢查是否已經有相同用戶+分機的活躍會話
      * GET /api/license-management/check-duplicate-login?userId=xxx&extension=xxx
      */
     @GetMapping("/check-duplicate-login")
     public ResponseEntity<Map<String, Object>> checkDuplicateLogin(
-            @RequestParam String userId, 
+            @RequestParam String userId,
             @RequestParam String extension) {
         Map<String, Object> result = new HashMap<>();
-        
+
         try {
             // 檢查是否有相同 userId + extension 的活躍會話
             List<ActiveSession> existingSessions = activeSessionRepository.findByUserIdAndExtension(userId, extension);
-            
+
             if (!existingSessions.isEmpty()) {
                 result.put("hasDuplicate", true);
                 result.put("duplicateCount", existingSessions.size());
-                result.put("message", String.format("用戶 %s 在分機 %s 已經有 %d 個活躍會話", 
+                result.put("message", String.format("用戶 %s 在分機 %s 已經有 %d 個活躍會話",
                     userId, extension, existingSessions.size()));
-                
+
                 // 提供現有會話的詳細信息
                 List<Map<String, Object>> sessionDetails = new ArrayList<>();
                 for (ActiveSession session : existingSessions) {
@@ -440,13 +440,13 @@ public class LicenseManagementController {
                     sessionDetails.add(sessionInfo);
                 }
                 result.put("existingSessions", sessionDetails);
-                
+
             } else {
                 result.put("hasDuplicate", false);
                 result.put("duplicateCount", 0);
                 result.put("message", String.format("用戶 %s 在分機 %s 沒有活躍會話，可以登入", userId, extension));
             }
-            
+
             return ResponseEntity.ok(result);
         } catch (Exception e) {
             result.put("hasDuplicate", false);
@@ -454,7 +454,7 @@ public class LicenseManagementController {
             return ResponseEntity.internalServerError().body(result);
         }
     }
-    
+
     /**
      * 強制登出特定用戶+分機的所有會話 (Agent + 授權)
      * POST /api/license-management/force-logout
@@ -464,59 +464,59 @@ public class LicenseManagementController {
     public ResponseEntity<Map<String, Object>> forceLogoutUserExtension(
             @RequestBody Map<String, String> request) {
         Map<String, Object> result = new HashMap<>();
-        
+
         try {
             String userId = request.get("userId");
             String extension = request.get("extension");
-            
+
             if (userId == null || extension == null) {
                 result.put("success", false);
                 result.put("message", "缺少必要參數 userId 或 extension");
                 return ResponseEntity.badRequest().body(result);
             }
-            
+
             // 1. 找出所有相關的活躍會話
             List<ActiveSession> existingSessions = activeSessionRepository.findByUserIdAndExtension(userId, extension);
-            
+
             if (existingSessions.isEmpty()) {
                 result.put("success", true);
                 result.put("message", "沒有找到需要清理的會話");
                 result.put("clearedSessions", 0);
                 return ResponseEntity.ok(result);
             }
-            
+
             int clearedCount = 0;
             List<String> clearedSessionIds = new ArrayList<>();
-            
+
             // 2. 對每個會話進行清理
             for (ActiveSession session : existingSessions) {
                 try {
                     // 2a. 先登出 Agent
                     String agentLogoutResult = agentService.agentLogout(extension);
                     logger.info("Force logout agent result for session {}: {}", session.getSessionId(), agentLogoutResult);
-                    
+
                     // 2b. 再清理授權會話
                     activeSessionRepository.delete(session);
-                    
+
                     clearedSessionIds.add(session.getSessionId());
                     clearedCount++;
-                    
-                    logger.info("Successfully cleared session: {} for user: {} extension: {}", 
+
+                    logger.info("Successfully cleared session: {} for user: {} extension: {}",
                         session.getSessionId(), userId, extension);
-                        
+
                 } catch (Exception e) {
-                    logger.error("Error clearing session {} for user {} extension {}: {}", 
+                    logger.error("Error clearing session {} for user {} extension {}: {}",
                         session.getSessionId(), userId, extension, e.getMessage());
                 }
             }
-            
+
             result.put("success", true);
             result.put("message", String.format("成功清理 %d 個會話", clearedCount));
             result.put("clearedSessions", clearedCount);
             result.put("clearedSessionIds", clearedSessionIds);
-            
+
             return ResponseEntity.ok(result);
-            
+
         } catch (Exception e) {
             result.put("success", false);
             result.put("message", "強制登出時發生錯誤：" + e.getMessage());
