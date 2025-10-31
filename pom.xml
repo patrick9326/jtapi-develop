@@ -207,6 +207,20 @@
             <scope>system</scope>
             <systemPath>${basedir}/dmcc-lib/azure-speech-sdk.jar</systemPath>
         </dependency>
+
+        <!-- Google Gemini API - 使用 HTTP 直接呼叫 -->
+        <!-- 由於官方 Java SDK 尚未在 Maven Central 發布，我們使用 OkHttp + Gson -->
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>okhttp</artifactId>
+            <version>4.12.0</version>
+        </dependency>
+
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.10.1</version>
+        </dependency>
     </dependencies>
 
     <build>

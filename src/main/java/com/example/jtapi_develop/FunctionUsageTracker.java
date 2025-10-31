@@ -20,7 +20,7 @@ import java.util.Comparator;
 @Service
 public class FunctionUsageTracker {
 
-    private static final String LOG_FILE_PATH = "function-usage-log.agentt";
+    private static final String LOG_FILE_PATH = "function-usage-log.txt";
     private final ConcurrentHashMap<String, AtomicLong> usageCount = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> lastUsedTime = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> functionDescriptions = new ConcurrentHashMap<>();

@@ -6,7 +6,7 @@ import java.nio.file.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.stream.Collectors;
-import com.example.jtapi_develop.service.BatchSpeechToTextService;
+// import com.example.jtapi_develop.service.BatchSpeechToTextService; // 已停用批次 STT
 
 public class WavMerger {
 
@@ -161,9 +161,9 @@ public class WavMerger {
         stereoStream.close();
         System.out.println("[WavMerger] 立體聲檔案已儲存");
 
-        // ==================【新增程式碼】==================
-        // 觸發後續的批次語音轉文字服務
-        triggerBatchStt(outputFile);
+        // ==================【已停用】==================
+        // 觸發後續的批次語音轉文字服務 (已停用，改用即時 STT)
+        // triggerBatchStt(outputFile);
         // ===============================================
     }
 
@@ -232,17 +232,27 @@ public class WavMerger {
         stereoStream.close();
         System.out.println("[WavMerger] 立體聲檔案已儲存");
 
-        // ==================【新增程式碼】==================
-        // 觸發後續的批次語音轉文字服務
-        triggerBatchStt(outputFile);
+        // ==================【已停用】==================
+        // 觸發後續的批次語音轉文字服務 (已停用，改用即時 STT)
+        // triggerBatchStt(outputFile);
         // ===============================================
     }
 
     /**
-     * 觸發批次 STT 服務。
+     * 觸發批次 STT 服務。(已停用)
+     *
+     * 註: 此功能已停用，因為現在改用即時 STT (在錄音時同步辨識)
+     * 不再需要錄音結束後批次轉換
+     *
      * @param mergedWavFile 合併後的 WAV 檔案物件
+     * @deprecated 已停用，改用即時 STT
      */
+    @Deprecated
     private static void triggerBatchStt(File mergedWavFile) {
+        // 此方法已停用
+        System.out.println("[WavMerger] ⚠️ triggerBatchStt 已停用，改用即時 STT");
+
+        /* 原始程式碼已註解
         try {
             String ucid = extractUcidFromFileName(mergedWavFile.getName());
             String extension = extractExtensionFromFileName(mergedWavFile.getName());
@@ -268,12 +278,15 @@ public class WavMerger {
             System.err.println("[WavMerger] ❌ 觸發批次 STT 服務失敗: " + e.getMessage());
             e.printStackTrace();
         }
+        */
     }
 
     /**
-     * 從合併後的檔名解析出 UCID。
+     * 從合併後的檔名解析出 UCID。(已停用)
      * 檔名格式: {extension}_{timestamp}_{ucid}.wav
+     * @deprecated 此方法僅供 triggerBatchStt 使用，已停用
      */
+    @Deprecated
     private static String extractUcidFromFileName(String fileName) {
         String[] parts = fileName.replace(".wav", "").split("_");
         if (parts.length >= 3) {
@@ -283,8 +296,10 @@ public class WavMerger {
     }
 
     /**
-     * 從合併後的檔名解析出分機號碼。
+     * 從合併後的檔名解析出分機號碼。(已停用)
+     * @deprecated 此方法僅供 triggerBatchStt 使用，已停用
      */
+    @Deprecated
     private static String extractExtensionFromFileName(String fileName) {
         String[] parts = fileName.split("_");
         if (parts.length > 0) {

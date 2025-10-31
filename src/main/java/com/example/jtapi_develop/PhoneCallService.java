@@ -272,7 +272,7 @@ public class PhoneCallService {
                                 if (dmccStarted) {
                                     System.out.println("[" + extension + "] ✅ DMCC錄音已自動啟動 (customer+agent 雙軌錄音)");
                                     System.out.println("[" + extension + "] ✅ WAV檔案將儲存在: C:\\temp\\ (customer_*.wav, agent_*.wav)");
-                                    System.out.println("[" + extension + "] ✅ STT文字檔將儲存在: 專案根目錄 (call-*-customer.agentt, call-*-agent.agentt)");
+                                    System.out.println("[" + extension + "] ✅ STT文字檔將儲存在: 專案根目錄 (call-*-customer.txt, call-*-agent.txt)");
                                     resultMessage += "，DMCC錄音已啟動";
                                 } else {
                                     System.out.println("[" + extension + "] ❌ DMCC錄音啟動失敗");
@@ -658,7 +658,7 @@ public class PhoneCallService {
                             dmccService.stopRecording(extension);
                             System.out.println("[" + extension + "] ✅ DMCC錄音已自動停止 (customer+agent 雙軌停止)");
                             System.out.println("[" + extension + "] ℹ️ WAV檔案請至 C:\\temp\\ 查看 (customer_*.wav, agent_*.wav)");
-                            System.out.println("[" + extension + "] ℹ️ STT文字檔請至專案根目錄查看 (call-*-customer.agentt, call-*-agent.agentt)");
+                            System.out.println("[" + extension + "] ℹ️ STT文字檔請至專案根目錄查看 (call-*-customer.txt, call-*-agent.txt)");
                         }
                     } catch (Exception dmccError) {
                         System.err.println("[" + extension + "] DMCC錄音停止異常: " + dmccError.getMessage());

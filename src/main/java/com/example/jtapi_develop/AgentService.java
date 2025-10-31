@@ -190,43 +190,6 @@ public class AgentService {
                        "- ACD Address 是否正確\n" +
                        "- Agent 狀態管理邏輯" +
                        lastLoginInfo;
-
-                /* 註解掉功能代碼備用方案 - 強制純 API 方式
-                try {
-                    String loginCommand = "#94" + agentId;
-                    logToMemory("[AGENT] 執行 Agent 登入指令: " + loginCommand);
-
-                    executeFeatureCodeDirect(extension, loginCommand);
-                    Thread.sleep(2000);
-
-                    // 建立或更新 Agent 狀態記錄
-                    AgentStatus agentStatus = new AgentStatus(agentId, extension);
-                    agentStatus.isLoggedIn = true;
-                    agentStatus.loginTime = System.currentTimeMillis();
-                    agentStatus.status = "AVAILABLE";
-
-                    agentStatuses.put(extension, agentStatus);
-
-                    logToMemory("[AGENT] Agent " + agentId + " 功能代碼登入成功");
-                    return "⚠️ Agent " + agentId + " 登入成功！(備用方式)\n" +
-                           "分機: " + extension + "\n" +
-                           "狀態: 待機中\n" +
-                           "登入時間: " + new java.util.Date() + "\n" +
-                           "使用功能代碼 #94" + agentId + "\n" +
-                           "註：因 Avaya 系統限制，無法使用 AgentTerminal API";
-
-                } catch (Exception featureCodeError) {
-                    logToMemory("[AGENT] 功能代碼備用方案也失敗: " + featureCodeError.getMessage());
-                    return "❌ Agent " + agentId + " 登入完全失敗\n" +
-                           "分機: " + extension + "\n" +
-                           "API 方式失敗原因: Avaya 系統相容性問題\n" +
-                           "功能代碼方式失敗原因: " + featureCodeError.getMessage() + "\n" +
-                           "請確認：\n" +
-                           "- 分機是否已登入系統\n" +
-                           "- Agent ID 格式是否正確\n" +
-                           "- 系統是否支援 Agent 功能";
-                }
-                */
             }
 
         } catch (Exception e) {

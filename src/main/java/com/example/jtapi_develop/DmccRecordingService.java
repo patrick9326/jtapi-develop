@@ -2,6 +2,7 @@ package com.example.jtapi_develop;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PostConstruct;
@@ -52,6 +53,22 @@ public class DmccRecordingService {
     private static final String AZURE_SUBSCRIPTION_KEY = "99e48c0371e1493585bbf47549c53d07";
     private static final String AZURE_REGION = "eastus";
 
+    // OpenAI 設定（從 application.properties 注入）
+    @Value("${openai.enabled:false}")
+    private boolean openaiEnabled;
+
+    @Value("${openai.api.key:}")
+    private String openaiApiKey;
+
+    @Value("${openai.model.name:gpt-4}")
+    private String openaiModelName;
+
+    @Value("${openai.api.endpoint:https://nse-ce.openai.azure.com}")
+    private String openaiApiEndpoint;
+
+    @Value("${openai.api.version:2023-07-01-preview}")
+    private String openaiApiVersion;
+
     /**
      * *** 重要新增：初始化服務時，啟動心跳排程 ***
      */
@@ -60,6 +77,15 @@ public class DmccRecordingService {
         // 每 15 秒執行一次心跳更新任務
         heartbeatScheduler.scheduleAtFixedRate(this::sendHeartbeats, 0, 15, TimeUnit.SECONDS);
         logger.info("DMCC Heartbeat scheduler started.");
+
+        // 除錯：顯示 OpenAI 設定是否成功注入
+        System.out.println("\n=== DmccRecordingService 初始化完成 ===");
+        System.out.println("[DmccRecordingService] 🔑 OpenAI API Key: " + (openaiApiKey != null && !openaiApiKey.isEmpty() ? "已設定 (長度: " + openaiApiKey.length() + ")" : "未設定"));
+        System.out.println("[DmccRecordingService] 🤖 OpenAI Enabled: " + openaiEnabled);
+        System.out.println("[DmccRecordingService] 🧠 OpenAI Model: " + openaiModelName);
+        System.out.println("[DmccRecordingService] 🌐 OpenAI Endpoint: " + openaiApiEndpoint);
+        System.out.println("[DmccRecordingService] 📌 OpenAI API Version: " + openaiApiVersion);
+        System.out.println("==========================================\n");
     }
 
     /**
@@ -259,10 +285,21 @@ public class DmccRecordingService {
 
             System.out.println("[DMCC-" + role + "] 🔧 建立外部進程命令...");
             System.out.println("[DMCC-" + role + "] 💓 心跳ID: " + heartbeatId);
+            System.out.println("[DMCC-" + role + "] 🔑 OpenAI API Key: " + (openaiApiKey != null && !openaiApiKey.isEmpty() ? "已設定 (長度: " + openaiApiKey.length() + ")" : "未設定"));
+            System.out.println("[DMCC-" + role + "] 🤖 OpenAI Enabled: " + openaiEnabled);
+            System.out.println("[DMCC-" + role + "] 🧠 OpenAI Model: " + openaiModelName);
+            System.out.println("[DMCC-" + role + "] 🌐 OpenAI Endpoint: " + openaiApiEndpoint);
+            System.out.println("[DMCC-" + role + "] 📌 OpenAI API Version: " + openaiApiVersion);
 
             // --- 建立外部進程命令 ---
+            // 系統屬性必須在 -cp 和 main class 之間，每個屬性是獨立的參數
             ProcessBuilder pb = new ProcessBuilder(
                 "java",
+                "-DOPENAI_API_KEY=" + openaiApiKey,
+                "-Dopenai.enabled=" + openaiEnabled,
+                "-Dopenai.model.name=" + openaiModelName,
+                "-Dopenai.api.endpoint=" + openaiApiEndpoint,
+                "-Dopenai.api.version=" + openaiApiVersion,
                 "-cp",
                 buildClasspath(),
                 "com.example.jtapi_develop.dmcc.Softphone",
@@ -300,6 +337,12 @@ public class DmccRecordingService {
 
     /**
      * *** 重要新增：建立 Classpath 的輔助方法 ***
+     *
+     * 包含：
+     * 1. target/classes (專案類別)
+     * 2. dmcc-lib/*.jar (DMCC 相關)
+     * 3. lib/*.jar (其他庫)
+     * 4. Maven 依賴 (Gson, OkHttp 等)
      */
     private String buildClasspath() {
         String separator = System.getProperty("path.separator"); // Windows 是 ; Linux 是 :
@@ -327,6 +370,28 @@ public class DmccRecordingService {
                 for (File jar : jars) {
                     cp.append(jar.getPath()).append(separator);
                 }
+            }
+        }
+
+        // *** 重要：加入 Maven 本地倉庫的依賴 ***
+        String userHome = System.getProperty("user.home");
+        String[] mavenDeps = {
+            // Gson (用於 JSON 解析)
+            userHome + "/.m2/repository/com/google/code/gson/gson/2.10.1/gson-2.10.1.jar",
+            // OkHttp (用於 HTTP 請求)
+            userHome + "/.m2/repository/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar",
+            // Okio (OkHttp 的依賴)
+            userHome + "/.m2/repository/com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar",
+            // Kotlin stdlib (Okio 的依賴)
+            userHome + "/.m2/repository/org/jetbrains/kotlin/kotlin-stdlib/1.9.25/kotlin-stdlib-1.9.25.jar"
+        };
+
+        for (String dep : mavenDeps) {
+            File depFile = new File(dep);
+            if (depFile.exists()) {
+                cp.append(dep).append(separator);
+            } else {
+                logger.warn("Maven 依賴不存在: {}", dep);
             }
         }
 
@@ -358,6 +423,11 @@ public class DmccRecordingService {
         props.setProperty("shared", "true");
         props.setProperty("getCallInfo", "false");
         props.setProperty("validatePassword", "false");
+
+        // *** 重要新增: UDP 端口範圍設定 ***
+        props.setProperty("com.avaya.mvcs.media.MediaManagerServices.local_udpport_min", "40000");
+        props.setProperty("com.avaya.mvcs.media.MediaManagerServices.local_udpport_max", "48000");
+        props.setProperty("localrtpaddr", "local");  // 讓系統自動選擇本地 IP
 
         // CMAPI 設定
         props.setProperty("cmapi1.server_ip", CMAPI_SERVER_IP);

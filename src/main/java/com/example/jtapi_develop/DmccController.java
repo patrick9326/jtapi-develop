@@ -166,6 +166,7 @@ public class DmccController {
             String extension = payload.get("extension");
             String role = payload.get("role");
             String text = payload.get("text");
+            String ucid = payload.get("ucid"); // 接收 UCID，用於前端追蹤線路
 
             if (extension == null || role == null || text == null) {
                 response.put("status", "error");
@@ -173,12 +174,13 @@ public class DmccController {
                 return ResponseEntity.badRequest().body(response);
             }
 
-            logger.info("[STT-Callback] 收到 STT 訊息 - 分機: {}, 角色: {}, 文字: {}", extension, role, text);
+            logger.info("[STT-Callback] 收到 STT 訊息 - 分機: {}, 角色: {}, UCID: {}, 文字: {}", extension, role, ucid, text);
 
-            // 推送到前端 via SSE
+            // 推送到前端 via SSE，包含 UCID 用於多線路追蹤
             Map<String, String> sseData = new HashMap<>();
             sseData.put("role", role);
             sseData.put("text", text);
+            sseData.put("ucid", ucid != null ? ucid : "unknown");
             sseService.sendEvent(extension, "stt_message", sseData);
 
             response.put("status", "success");

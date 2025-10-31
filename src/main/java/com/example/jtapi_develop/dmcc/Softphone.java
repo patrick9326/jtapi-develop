@@ -182,6 +182,9 @@ public class Softphone {
 	private static final String PROP_FILE_UNICODE_SCRIPTS = "unicodeScripts";
 	private static final String PROP_FILE_RTP_DIRECTION = "rtp.direction";
 	private static final String PROP_FILE_MEDIA_CONTENT = "media.content";
+	// *** UDP 端口範圍設定 ***
+	private static final String PROP_FILE_UDP_PORT_MIN = "com.avaya.mvcs.media.MediaManagerServices.local_udpport_min";
+	private static final String PROP_FILE_UDP_PORT_MAX = "com.avaya.mvcs.media.MediaManagerServices.local_udpport_max";
 
 	private PhysicalDeviceServices deviceServices;
 	private MonitoringServices montSvcs;
@@ -202,7 +205,9 @@ public class Softphone {
 	private ConnectionID connection = null;
 	private String switchAddr = "";
 	private String localRTPClientAddr = "";
-	private int localRTPClientPort = 47212;
+	private int localRTPClientPort = 47212;  // 保留作為備用，但優先使用端口範圍
+	private String udpPortMin = "40000";     // *** UDP 端口範圍最小值 ***
+	private String udpPortMax = "48000";     // *** UDP 端口範圍最大值 ***
 	private String extension = "";
 	private String password = "";
 	private String teleCommuterExt = "";
@@ -331,6 +336,11 @@ public class Softphone {
     	String direction = appProp.getProperty(PROP_FILE_RTP_DIRECTION, "XMIT_RCV");
     	// *** Changed: Store mediaContent as member variable instead of local variable ***
     	this.mediaContent = appProp.getProperty(PROP_FILE_MEDIA_CONTENT, "FULL");
+
+    	// *** 讀取 UDP 端口範圍設定 ***
+    	this.udpPortMin = appProp.getProperty(PROP_FILE_UDP_PORT_MIN, "40000");
+    	this.udpPortMax = appProp.getProperty(PROP_FILE_UDP_PORT_MAX, "48000");
+    	System.out.println("[UDP CONFIG] Port range: " + udpPortMin + " - " + udpPortMax);
 
     	// If there is no entry then we will assume the connection is secure.
     	cmapiServerPort = appProp.getProperty(PROP_FILE_SERVER_PORT, "4722");
@@ -570,12 +580,13 @@ public class Softphone {
 
     	MediaInfo localMediaInfo = new MediaInfo();
     	if (mediaMode == MediaMode.CLIENT) {
-    		// Set the Properties like local IPAddress, Min and Max UDP Port
-    		// Range,
-    		// Default Codec and Default Packet Size if you do not want the
-    		// Defaults
-    		// chosen by the Stack
-    		mediaFactory = MediaFactory.createFactory(null);
+    		// *** 設定 UDP 端口範圍屬性給 MediaFactory ***
+    		Properties mediaProps = new Properties();
+    		mediaProps.setProperty(PROP_FILE_UDP_PORT_MIN, udpPortMin);
+    		mediaProps.setProperty(PROP_FILE_UDP_PORT_MAX, udpPortMax);
+    		System.out.println("[MEDIA FACTORY] Creating with UDP port range: " + udpPortMin + "-" + udpPortMax);
+
+    		mediaFactory = MediaFactory.createFactory(mediaProps);
 
     		// Determine RtpDirection based on property setting
     		com.avaya.api.media.audio.RtpDirection rtpDirection = com.avaya.api.media.audio.RtpDirection.XMIT_RCV; // default
@@ -589,21 +600,29 @@ public class Softphone {
     			System.out.println("RTP Direction set to: XMIT_RCV (Bidirectional)");
     		}
 
-    		// Create Audio and MediaSession from the Factory from key
-    		if (localRTPClientAddr.equals("local")) {
+    		// *** 修改：優先使用自動端口選擇（從配置的範圍），讓 MediaFactory 管理端口 ***
+    		// 根據 Avaya CMAPI SDK 最佳實踐：
+    		// - 使用 createAudio(extension, rtpDirection) 時，MediaFactory 會自動從配置的端口範圍選擇
+    		// - 只有在明確需要指定端口時才使用 createAudio(extension, addr, addr, rtpDirection)
+    		//
+    		// Create Audio and MediaSession from the Factory
+    		if (localRTPClientAddr.equals("local") || localRTPClientAddr.equals("preferipv6")) {
+    			// 完全自動：IP 和端口都由 MediaFactory 自動選擇（從配置的端口範圍）
+    			if (localRTPClientAddr.equals("preferipv6")) {
+    				System.out.println("[RTP DEBUG] IPv6 preference noted, but using automatic selection for best compatibility");
+    			}
     			audio = mediaFactory.createAudio(extension, rtpDirection);
     			mediaSession = mediaFactory.createMediaSession(extension, audio);
-    		} else if (localRTPClientAddr.equals("preferipv6")){
-    			localRTPClientAddr = findLocalIPAddress(false);
-        		InetSocketAddress userRtpAddr = new InetSocketAddress(localRTPClientAddr, localRTPClientPort);
-        		InetSocketAddress userRtcpAddr = new InetSocketAddress(localRTPClientAddr, localRTPClientPort+1);
-    			audio = mediaFactory.createAudio(extension, userRtpAddr, userRtcpAddr, rtpDirection);
-    			mediaSession = mediaFactory.createMediaSession(extension, audio);
+    			System.out.println("[RTP DEBUG] Created Audio with automatic selection (UDP range: " + udpPortMin + "-" + udpPortMax + ")");
     		} else {
+    			// 舊版本相容：如果明確指定了 IP 和端口，則使用指定的值
+    			// 注意：這種方式會繞過 MediaFactory 的端口範圍管理
         		InetSocketAddress userRtpAddr = new InetSocketAddress(localRTPClientAddr, localRTPClientPort);
         		InetSocketAddress userRtcpAddr = new InetSocketAddress(localRTPClientAddr, localRTPClientPort+1);
     			audio = mediaFactory.createAudio(extension, userRtpAddr, userRtcpAddr, rtpDirection);
     			mediaSession = mediaFactory.createMediaSession(extension, audio);
+    			System.out.println("[RTP DEBUG] Created Audio with FIXED IP:Port (" + localRTPClientAddr + ":" + localRTPClientPort + ")");
+    			System.out.println("[RTP WARNING] Using fixed port bypasses UDP port range configuration!");
     		}
 
     		// Create a Source and attach it to the MediaSession
@@ -633,6 +652,13 @@ public class Softphone {
     		localRtcpAddress.setPort(new Integer(audio.getLocalRTCPAddress()
     				.getPort()));
     		localMediaInfo.setRtcpAddress(localRtcpAddress);
+
+    		// *** DEBUG: 顯示實際綁定的 RTP/RTCP 地址和端口 ***
+    		System.out.println("========================================");
+    		System.out.println("[RTP BINDING] Extension: " + extension);
+    		System.out.println("[RTP BINDING] Local RTP:  " + localRtpAddress.getAddress() + ":" + localRtpAddress.getPort());
+    		System.out.println("[RTP BINDING] Local RTCP: " + localRtcpAddress.getAddress() + ":" + localRtcpAddress.getPort());
+    		System.out.println("========================================");
     	}
 
 		// Create Local Codec and set default as G.711U
@@ -1201,8 +1227,40 @@ public class Softphone {
 
 					// 合併 TXT 檔案
 					try {
-						com.example.jtapi_develop.media.TxtMerger.mergeCallTranscripts(recordingUcid, extension);
+						String mergedFilePath = com.example.jtapi_develop.media.TxtMerger.mergeCallTranscripts(recordingUcid, extension);
 						System.out.println(">>> [TxtMerger] ✅ 轉錄合併完成(備份機制)");
+						System.out.println(">>> [TxtMerger] 返回的檔案路徑: " + mergedFilePath);
+
+						// 自動生成 AI 摘要 (只由 agent 進程執行，避免重複)
+						if (mergedFilePath != null) {
+							// 檢查是否為 agent 進程
+							boolean isAgentProcess = "MAIN_STATION_ONLY".equals(mediaContent);
+							System.out.println(">>> [OpenAI] 當前進程類型: " + mediaContent + " (isAgentProcess: " + isAgentProcess + ")");
+
+							if (isAgentProcess) {
+								// 等待 1.5 秒讓檔案確實寫入磁碟
+								System.out.println(">>> [OpenAI] ⏳ 等待 1.5 秒確保檔案寫入完成...");
+								Thread.sleep(1500);
+								System.out.println(">>> [OpenAI] ✅ 等待完成，準備呼叫 generateSummaryIfEnabled()...");
+
+								try {
+									com.example.jtapi_develop.media.OpenAISummaryHelper.generateSummaryIfEnabled(mergedFilePath, extension);
+									System.out.println(">>> [OpenAI] 📝 generateSummaryIfEnabled() 呼叫完成");
+								} catch (Throwable t) {
+									System.err.println(">>> [OpenAI] ❌ generateSummaryIfEnabled() 發生嚴重錯誤:");
+									System.err.println(">>> [OpenAI] 錯誤類型: " + t.getClass().getName());
+									System.err.println(">>> [OpenAI] 錯誤訊息: " + t.getMessage());
+									t.printStackTrace();
+								}
+							} else {
+								System.out.println(">>> [OpenAI] ⚠️ 非 agent 進程，跳過摘要生成 (由 agent 進程統一處理)");
+							}
+						} else {
+							System.out.println(">>> [OpenAI] ⚠️ mergedFilePath 為 null，跳過摘要生成");
+						}
+					} catch (InterruptedException e) {
+						System.err.println(">>> [OpenAI] ⚠️ 等待中斷: " + e.getMessage());
+						Thread.currentThread().interrupt();
 					} catch (Exception mergeEx) {
 						System.err.println(">>> [TxtMerger] ❌ 轉錄合併失敗: " + mergeEx.getMessage());
 						mergeEx.printStackTrace();
@@ -1960,8 +2018,40 @@ public class Softphone {
 
 					// 合併 TXT 檔案
 					try {
-						com.example.jtapi_develop.media.TxtMerger.mergeCallTranscripts(recordingUcid, extension);
+						String mergedFilePath = com.example.jtapi_develop.media.TxtMerger.mergeCallTranscripts(recordingUcid, extension);
 						System.out.println(">>> [TxtMerger] ✅ 轉錄合併完成");
+						System.out.println(">>> [TxtMerger] 返回的檔案路徑: " + mergedFilePath);
+
+						// 自動生成 AI 摘要 (只由 agent 進程執行，避免重複)
+						if (mergedFilePath != null) {
+							// 檢查是否為 agent 進程
+							boolean isAgentProcess = "MAIN_STATION_ONLY".equals(mediaContent);
+							System.out.println(">>> [OpenAI] 當前進程類型: " + mediaContent + " (isAgentProcess: " + isAgentProcess + ")");
+
+							if (isAgentProcess) {
+								// 等待 1.5 秒讓檔案確實寫入磁碟
+								System.out.println(">>> [OpenAI] ⏳ 等待 1.5 秒確保檔案寫入完成...");
+								Thread.sleep(1500);
+								System.out.println(">>> [OpenAI] ✅ 等待完成，準備呼叫 generateSummaryIfEnabled()...");
+
+								try {
+									com.example.jtapi_develop.media.OpenAISummaryHelper.generateSummaryIfEnabled(mergedFilePath, extension);
+									System.out.println(">>> [OpenAI] 📝 generateSummaryIfEnabled() 呼叫完成");
+								} catch (Throwable t) {
+									System.err.println(">>> [OpenAI] ❌ generateSummaryIfEnabled() 發生嚴重錯誤:");
+									System.err.println(">>> [OpenAI] 錯誤類型: " + t.getClass().getName());
+									System.err.println(">>> [OpenAI] 錯誤訊息: " + t.getMessage());
+									t.printStackTrace();
+								}
+							} else {
+								System.out.println(">>> [OpenAI] ⚠️ 非 agent 進程，跳過摘要生成 (由 agent 進程統一處理)");
+							}
+						} else {
+							System.out.println(">>> [OpenAI] ⚠️ mergedFilePath 為 null，跳過摘要生成");
+						}
+					} catch (InterruptedException e) {
+						System.err.println(">>> [OpenAI] ⚠️ 等待中斷: " + e.getMessage());
+						Thread.currentThread().interrupt();
 					} catch (Exception mergeEx) {
 						System.err.println(">>> [TxtMerger] ❌ 轉錄合併失敗: " + mergeEx.getMessage());
 						mergeEx.printStackTrace();

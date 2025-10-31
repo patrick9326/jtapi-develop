@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.5.4</version>
+        <relativePath/> <!-- lookup parent from repository -->
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>demo</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <name>demo</name>
+    <description>Demo project for Spring Boot</description>
+
+    <properties>
+        <java.version>21</java.version>
+    </properties>
+
+    <dependencies>
+        <!-- Spring Boot Web Starter - 排除預設 logging -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-starter-logging</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        
+        <!-- 使用 Log4j2 替代 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-log4j2</artifactId>
+        </dependency>
+
+        <!-- Spring Boot DevTools -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-devtools</artifactId>
+            <scope>runtime</scope>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Spring Boot Test Starter - 排除預設 logging -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-starter-logging</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <!-- Avaya JTAPI SDK -->
+        <dependency>
+            <groupId>com.avaya</groupId>
+            <artifactId>ecsjtapi</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/lib/ecsjtapia.jar</systemPath>
+        </dependency>
+
+        <!-- Log4j API -->
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-api</artifactId>
+            <version>2.19.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/lib/log4j-api-2.19.0.jar</systemPath>
+        </dependency>
+
+        <!-- Log4j Core -->
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-core</artifactId>
+            <version>2.19.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/lib/log4j-core-2.19.0.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.microsoft.sqlserver</groupId>
+            <artifactId>mssql-jdbc</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+
+        <!-- Servlet API -->
+        <dependency>
+            <groupId>javax.servlet</groupId>
+            <artifactId>servlet-api</artifactId>
+            <version>2.5</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/lib/servlet-api-2.5-6.1.1.jar</systemPath>
+        </dependency>
+
+        <!-- DMCC SDK Dependencies -->
+        <dependency>
+            <groupId>com.avaya.dmcc</groupId>
+            <artifactId>api</artifactId>
+            <version>7.1</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/api.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya.dmcc</groupId>
+            <artifactId>client-media-stack</artifactId>
+            <version>7.1</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/client-media-stack.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya</groupId>
+            <artifactId>avaya-common</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/avaya-common.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya</groupId>
+            <artifactId>avaya-common-logging</artifactId>
+            <version>0.0.4</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/avaya-common-logging-0.0.4.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>commons-logging</groupId>
+            <artifactId>commons-logging</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/commons-logging.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya</groupId>
+            <artifactId>avaya-castor-override</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/avaya-castor-override.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>org.codehaus.castor</groupId>
+            <artifactId>castor-xml</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/castor-1.0-xml.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>com.avaya</groupId>
+            <artifactId>proxy</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/proxy.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>xerces</groupId>
+            <artifactId>xercesImpl</artifactId>
+            <version>2.9.1</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/xerces-J_2.9.1.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>javax.mail</groupId>
+            <artifactId>mail</artifactId>
+            <version>1.4</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/mail.jar</systemPath>
+        </dependency>
+
+        <dependency>
+            <groupId>javax.activation</groupId>
+            <artifactId>activation</artifactId>
+            <version>1.1</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/activation.jar</systemPath>
+        </dependency>
+
+        <!-- Azure Speech SDK -->
+        <dependency>
+            <groupId>com.microsoft.cognitiveservices.speech</groupId>
+            <artifactId>client-sdk</artifactId>
+            <version>1.38.0</version>
+            <scope>system</scope>
+            <systemPath>${basedir}/dmcc-lib/azure-speech-sdk.jar</systemPath>
+        </dependency>
+
+        <!-- Google Gemini API - 使用 HTTP 直接呼叫 -->
+        <!-- 由於官方 Java SDK 尚未在 Maven Central 發布，我們使用 OkHttp + Gson -->
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>okhttp</artifactId>
+            <version>4.12.0</version>
+        </dependency>
+
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.10.1</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- GraalVM Native Build Plugin -->
+            <plugin>
+                <groupId>org.graalvm.buildtools</groupId>
+                <artifactId>native-maven-plugin</artifactId>
+            </plugin>
+
+            <!-- Spring Boot Maven Plugin -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

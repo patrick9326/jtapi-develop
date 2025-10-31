@@ -35,7 +35,13 @@ class AvayaPhoneComponent extends HTMLElement {
             3: []   // 第三線
         };
         this.currentSelectedLine = 1;  // 目前選中的標籤頁（預設第一線）
-        
+
+        // UCID 到線路編號的對應關係 (用於摘要推送)
+        this.ucidToLineMap = new Map();  // Map<ucid, lineNumber>
+
+        // 最後活躍的線路ID (用於通話結束後的 STT 訊息和摘要)
+        this.lastActiveLineId = '';
+
         // 多線管理相關變數
         this.serverLinesCache = null;
         this.serverLinesCacheTime = 0;
@@ -809,6 +815,40 @@ class AvayaPhoneComponent extends HTMLElement {
             font-size: 10px;
             opacity: 0.6;
             margin-top: 4px;
+        }
+
+        /* 摘要訊息樣式 */
+        .stt-message-item.summary {
+            justify-content: center;
+            margin: 15px 0;
+        }
+
+        .stt-message-item.summary .stt-message-bubble {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border-radius: 10px;
+            max-width: 90%;
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+        }
+
+        .stt-message-label.summary-label {
+            font-size: 14px;
+            font-weight: bold;
+            margin-bottom: 8px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.3);
+            padding-bottom: 8px;
+        }
+
+        .summary-content {
+            line-height: 1.6;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+
+        .summary-content strong {
+            font-weight: 600;
+            display: block;
+            margin-top: 8px;
         }
 
         .lines-container {
@@ -1601,7 +1641,7 @@ class AvayaPhoneComponent extends HTMLElement {
                 console.log('使用者是 staff，隱藏監聽按鈕。');
                 if (monitorButton) monitorButton.style.display = 'none';
             } else {
-                console.log('使用者是 director，顯示監聽按鈕。');
+                console.log('使用者是 manager，顯示監聽按鈕。');
                 if (monitorButton) monitorButton.style.display = 'inline-block';
             }
 
@@ -3663,26 +3703,48 @@ class AvayaPhoneComponent extends HTMLElement {
             // 1. 執行畫面刷新，確保狀態同步 (refreshLines 內部已包含線路狀態檢查)
             this.refreshLines();
 
-            // 2. 檢查活躍線路是否變化，如果變化則載入新線路的對話紀錄
-            this.checkAndUpdateActiveLineId();
-
-            // 3. 檢查是否是通話結束事件，如果是則立即刷新 Agent 狀態以檢測 ACW
+            // 2. 【重要】如果是通話結束事件，先保存當前活躍線路ID，再執行檢查
             if (eventData.eventType === 'DROPPED' || eventData.eventType === 'DISCONNECTED' ||
                 eventData.eventType === 'CONNECTION_CLEARED') {
-                console.log('[ACW Debug] 通話結束，立即刷新 Agent 狀態');
+                console.log('[ACW Debug] 通話結束事件，準備保存當前活躍線路');
+
+                // ⚠️ 必須在 checkAndUpdateActiveLineId() 之前保存，否則會被清空
+                if (this.currentActiveLineId) {
+                    this.lastActiveLineId = this.currentActiveLineId;
+                    console.log(`📝 記住最後活躍線路: ${this.lastActiveLineId} (在 checkAndUpdate 之前)`);
+                } else {
+                    console.log(`⚠️ 當前沒有活躍線路ID，無法保存`);
+                }
+            }
+
+            // 3. 檢查活躍線路是否變化，如果變化則載入新線路的對話紀錄
+            this.checkAndUpdateActiveLineId();
+
+            // 4. 通話結束事件的後續處理
+            if (eventData.eventType === 'DROPPED' || eventData.eventType === 'DISCONNECTED' ||
+                eventData.eventType === 'CONNECTION_CLEARED') {
+                console.log('[ACW Debug] 通話結束，立即刷新 Agent 狀態以檢測 ACW');
                 // 延遲一小段時間讓伺服器狀態更新完成
                 setTimeout(() => {
                     this.refreshLines();
                 }, 1000); // 增加延遲時間確保狀態更新
 
-                // 通話結束時，清空當前活躍線路ID
-                this.currentActiveLineId = '';
+                // 延遲10秒後才清空，給 STT 訊息和摘要足夠時間到達
+                setTimeout(() => {
+                    console.log(`🧹 清空活躍線路ID (10秒後)`);
+                    this.currentActiveLineId = '';
+                    // 延遲30秒後清空 lastActiveLineId
+                    setTimeout(() => {
+                        console.log(`🧹 清空最後活躍線路ID (40秒後)`);
+                        this.lastActiveLineId = '';
+                    }, 30000);
+                }, 10000);
             }
 
-            // 4. 檢查是否是新通話開始事件
+            // 4. 檢查是否是新通話開始事件或接聽事件
             if (eventData.eventType === 'RINGING' || eventData.eventType === 'CONNECTED' ||
-                eventData.eventType === 'ESTABLISHED') {
-                console.log('📞 新通話開始事件');
+                eventData.eventType === 'ESTABLISHED' || eventData.action === 'answer') {
+                console.log('📞 新通話開始/接聽事件，需載入對話紀錄');
                 // 延遲檢查活躍線路，給系統時間更新狀態
                 setTimeout(() => {
                     this.checkAndUpdateActiveLineId();
@@ -3836,15 +3898,30 @@ class AvayaPhoneComponent extends HTMLElement {
                 console.log('%c[SSE] 收到 stt_message!', 'color: #32cd32; font-weight: bold;');
                 const eventData = JSON.parse(event.data);
                 console.log('[SSE] STT 資料:', eventData);
-                
-                // 呼叫新增訊息的函式
-                this.addSttMessage(eventData.role, eventData.text);
-                
+
+                // 呼叫新增訊息的函式，傳入 UCID 用於多線路追蹤
+                this.addSttMessage(eventData.role, eventData.text, eventData.ucid);
+
             } catch (error) {
                 console.error('❗ 解析 STT 事件資料失敗:', error);
             }
         });
-        
+
+        // 監聽通話摘要事件
+        this.eventSource.addEventListener('call_summary', (event) => {
+            try {
+                console.log('%c[SSE] 收到 call_summary!', 'color: #ff6b6b; font-weight: bold;');
+                const eventData = JSON.parse(event.data);
+                console.log('[SSE] 摘要資料:', eventData);
+
+                // 處理摘要並顯示到對應的線路
+                this.handleCallSummary(eventData);
+
+            } catch (error) {
+                console.error('❗ 解析摘要事件資料失敗:', error);
+            }
+        });
+
         // 監聽心跳事件（用於保持連接活躍）
         this.eventSource.addEventListener('heartbeat', (event) => {
             this.lastHeartbeatTime = Date.now();
@@ -4192,8 +4269,8 @@ class AvayaPhoneComponent extends HTMLElement {
     }
 
     // 將新的 STT 訊息加入陣列並更新畫面
-    addSttMessage(direction, text) {
-        console.log(`🎤 [addSttMessage] 收到訊息 - direction: ${direction}, text: ${text}`);
+    addSttMessage(direction, text, ucid) {
+        console.log(`🎤 [addSttMessage] 收到訊息 - direction: ${direction}, text: ${text}, UCID: ${ucid}`);
 
         if (!direction || !text) {
             console.warn('⚠️ direction 或 text 為空，忽略訊息');
@@ -4210,9 +4287,35 @@ class AvayaPhoneComponent extends HTMLElement {
         this.sttMessages.push(message);
         console.log(`📝 訊息已加入 sttMessages，總數: ${this.sttMessages.length}`);
 
-        // 將訊息加入到當前活躍線路對應的線路編號
-        let lineNumber = this.getLineNumberFromLineId(this.currentActiveLineId);
-        console.log(`🔍 當前活躍線路ID: ${this.currentActiveLineId}, 解析出的線路編號: ${lineNumber}`);
+        // 決定訊息應該加入哪條線路
+        let lineNumber;
+
+        // 優先使用 UCID 查找線路
+        if (ucid && ucid !== 'unknown') {
+            // 先檢查快取
+            if (this.ucidToLineMap.has(ucid)) {
+                lineNumber = this.ucidToLineMap.get(ucid);
+                console.log(`🔍 從快取找到 UCID (${ucid}) 對應線路: ${lineNumber}`);
+            } else {
+                // 如果快取沒有，使用當前活躍線路，並建立對應關係
+                let targetLineId = this.currentActiveLineId || this.lastActiveLineId;
+                lineNumber = this.getLineNumberFromLineId(targetLineId);
+
+                if (lineNumber >= 1 && lineNumber <= 3) {
+                    // 記錄 UCID 到線路的對應關係
+                    this.ucidToLineMap.set(ucid, lineNumber);
+                    console.log(`✅ 建立 UCID 對應: ${ucid} → 線路 ${lineNumber}`);
+                } else {
+                    console.log(`⚠️ 無法確定線路，UCID (${ucid}) 使用預設線路 1`);
+                    lineNumber = 1;
+                }
+            }
+        } else {
+            // 如果沒有 UCID，使用 currentActiveLineId 或 lastActiveLineId
+            let targetLineId = this.currentActiveLineId || this.lastActiveLineId;
+            lineNumber = this.getLineNumberFromLineId(targetLineId);
+            console.log(`🔍 目標線路ID: ${targetLineId} (current: ${this.currentActiveLineId}, last: ${this.lastActiveLineId}), 解析出的線路編號: ${lineNumber}`);
+        }
 
         // 如果無法解析線路編號，預設使用第一線
         if (lineNumber < 1 || lineNumber > 3) {
@@ -4262,6 +4365,68 @@ class AvayaPhoneComponent extends HTMLElement {
             }
         } catch (error) {
             console.error('❌ 記錄訊息到線路時發生錯誤:', error);
+        }
+    }
+
+    // 處理通話摘要
+    handleCallSummary(eventData) {
+        try {
+            console.log('📊 [handleCallSummary] 處理通話摘要');
+            const { extension, lineId, summary, ucid } = eventData;
+
+            console.log('  - 分機:', extension);
+            console.log('  - 線路ID:', lineId);
+            console.log('  - UCID:', ucid);
+            console.log('  - 摘要長度:', summary ? summary.length : 0);
+
+            // 判斷線路編號
+            let lineNumber = 1;
+
+            // 優先使用 UCID 來查找線路
+            if (ucid && ucid !== 'unknown') {
+                lineNumber = this.findLineNumberByUcid(ucid);
+                console.log('  - 透過 UCID 找到線路編號:', lineNumber);
+            } else if (lineId && lineId !== 'unknown') {
+                lineNumber = this.getLineNumberFromLineId(lineId);
+                console.log('  - 透過 LineID 找到線路編號:', lineNumber);
+            } else {
+                // 如果沒有指定線路ID，優先使用當前活躍線路，其次使用最後活躍線路
+                let targetLineId = this.currentActiveLineId || this.lastActiveLineId;
+                lineNumber = this.getLineNumberFromLineId(targetLineId);
+                console.log(`  - 使用線路ID: ${targetLineId} (current: ${this.currentActiveLineId}, last: ${this.lastActiveLineId}), 線路編號: ${lineNumber}`);
+            }
+
+            console.log('  - 最終目標線路編號:', lineNumber);
+
+            // 確保線路編號在有效範圍內
+            if (lineNumber < 1 || lineNumber > 3) {
+                console.warn('⚠️ 線路編號超出範圍，預設使用第一線');
+                lineNumber = 1;
+            }
+
+            // 建立摘要訊息物件（使用特殊類型標記為摘要）
+            const summaryMessage = {
+                direction: 'summary',  // 特殊類型：摘要
+                text: summary,
+                timestamp: new Date().toLocaleTimeString('zh-TW'),
+                isSummary: true  // 標記這是摘要
+            };
+
+            // 加入到對應線路的訊息陣列
+            this.lineMessages[lineNumber].push(summaryMessage);
+            console.log(`✅ 摘要已加入到第 ${lineNumber} 線，該線路訊息總數: ${this.lineMessages[lineNumber].length}`);
+
+            // 更新標籤頁指示器
+            this.updateTabIndicators();
+
+            // 如果 STT 視窗開啟且當前顯示的就是這個線路，立即更新畫面
+            if (this.isSttModalOpen) {
+                console.log('📺 STT 視窗開啟中，更新顯示');
+                this.renderSttMessages();
+            }
+
+        } catch (error) {
+            console.error('❌ 處理通話摘要時發生錯誤:', error);
         }
     }
 
@@ -4397,19 +4562,33 @@ class AvayaPhoneComponent extends HTMLElement {
 
         let html = '';
         messages.forEach((msg, index) => {
-            // 根據 direction (customer/agent) 決定 class
-            const itemClass = msg.direction;
-            const label = msg.direction === 'customer' ? '對方' : '本地';
-
-            html += `
-                <div class="stt-message-item ${itemClass}">
-                    <div class="stt-message-bubble">
-                        <div class="stt-message-label">${label}</div>
-                        <div>${msg.text}</div>
-                        <div class="stt-message-timestamp">${msg.timestamp}</div>
+            // 檢查是否為摘要訊息
+            if (msg.isSummary || msg.direction === 'summary') {
+                // 摘要訊息使用特殊樣式
+                html += `
+                    <div class="stt-message-item summary">
+                        <div class="stt-message-bubble summary-bubble">
+                            <div class="stt-message-label summary-label">📊 通話摘要</div>
+                            <div class="summary-content">${this.formatSummaryText(msg.text)}</div>
+                            <div class="stt-message-timestamp">${msg.timestamp}</div>
+                        </div>
                     </div>
-                </div>
-            `;
+                `;
+            } else {
+                // 一般訊息（customer/agent）
+                const itemClass = msg.direction;
+                const label = msg.direction === 'customer' ? '對方' : '本地';
+
+                html += `
+                    <div class="stt-message-item ${itemClass}">
+                        <div class="stt-message-bubble">
+                            <div class="stt-message-label">${label}</div>
+                            <div>${msg.text}</div>
+                            <div class="stt-message-timestamp">${msg.timestamp}</div>
+                        </div>
+                    </div>
+                `;
+            }
         });
 
         chatWindow.innerHTML = html;
@@ -4417,6 +4596,60 @@ class AvayaPhoneComponent extends HTMLElement {
 
         // 自動捲動到最新的訊息
         chatWindow.scrollTop = chatWindow.scrollHeight;
+    }
+
+    // 透過 UCID 查找線路編號
+    findLineNumberByUcid(ucid) {
+        console.log(`🔍 [findLineNumberByUcid] 查找 UCID: ${ucid}`);
+
+        // 先檢查快取的對應關係
+        if (this.ucidToLineMap.has(ucid)) {
+            const cachedLineNumber = this.ucidToLineMap.get(ucid);
+            console.log(`  ✅ 從快取找到: 線路 ${cachedLineNumber}`);
+            return cachedLineNumber;
+        }
+
+        // 如果快取中沒有,遍歷所有線路的訊息查找包含此 UCID 的對話
+        for (let lineNumber = 1; lineNumber <= 3; lineNumber++) {
+            const messages = this.lineMessages[lineNumber];
+            if (messages && messages.length > 0) {
+                // 檢查這條線路是否有最近的訊息 (最後5分鐘內)
+                const latestMessage = messages[messages.length - 1];
+                if (latestMessage && latestMessage.timestamp) {
+                    const messageTime = this.parseTimeString(latestMessage.timestamp);
+                    const now = new Date();
+                    const timeDiff = now - messageTime;
+
+                    // 如果最後一條訊息在5分鐘內,認為這是目標線路
+                    if (timeDiff < 300000) {  // 5分鐘 = 300000ms
+                        console.log(`  💡 推測: 線路 ${lineNumber} (有最近的訊息)`);
+                        this.ucidToLineMap.set(ucid, lineNumber);  // 記錄對應關係
+                        return lineNumber;
+                    }
+                }
+            }
+        }
+
+        // 如果找不到,返回第一線
+        console.log(`  ⚠️ 找不到對應線路,使用第一線`);
+        return 1;
+    }
+
+    // 解析時間字串 (HH:MM:SS 格式)
+    parseTimeString(timeStr) {
+        const now = new Date();
+        const [hours, minutes, seconds] = timeStr.split(':').map(Number);
+        now.setHours(hours, minutes, seconds, 0);
+        return now;
+    }
+
+    // 格式化摘要文字（保留換行和格式）
+    formatSummaryText(text) {
+        if (!text) return '';
+        // 將換行符轉換為 <br>，並保留空白
+        return text
+            .replace(/\n/g, '<br>')
+            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>'); // 支援粗體標記
     }
 
     // 清除通話紀錄

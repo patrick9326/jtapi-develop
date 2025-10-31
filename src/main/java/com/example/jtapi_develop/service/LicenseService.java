@@ -205,19 +205,19 @@ public class LicenseService {
         int maxConcurrentUsers = getMaxConcurrentUsers(); // 使用數據庫配置
 
         List<ActiveSession> sessions = activeSessionRepository.findAll();
-        long directorCount = sessions.stream().filter(s -> "director".equals(s.getUserRole())).count();
+        long managerCount = sessions.stream().filter(s -> "manager".equals(s.getUserRole())).count();
         long staffCount = sessions.stream().filter(s -> "staff".equals(s.getUserRole())).count();
 
-        Role directorRole = roleRepository.findById("director").orElse(null);
-        int guaranteedForDirector = (directorRole != null) ? directorRole.getGuaranteedLicenses() : 2;
+        Role managerRole = roleRepository.findById("manager").orElse(null);
+        int guaranteedForManager = (managerRole != null) ? managerRole.getGuaranteedLicenses() : 2;
 
-        if ("director".equals(userRole)) {
-            // Director 可以無限使用，但受到總體限制
+        if ("manager".equals(userRole)) {
+            // Manager 可以無限使用，但受到總體限制
             return currentUsers < maxConcurrentUsers;
         } else {
-            // Staff 的可用名額 = 總名額 - 已使用的 Director 名額
-            // 但 Director 至少要保留 guaranteedForDirector 個名額
-            long maxStaffSlots = maxConcurrentUsers - Math.max(directorCount, guaranteedForDirector);
+            // Staff 的可用名額 = 總名額 - 已使用的 Manager 名額
+            // 但 Manager 至少要保留 guaranteedForManager 個名額
+            long maxStaffSlots = maxConcurrentUsers - Math.max(managerCount, guaranteedForManager);
             return staffCount < maxStaffSlots && currentUsers < maxConcurrentUsers;
         }
     }
@@ -379,12 +379,12 @@ public class LicenseService {
             // 當前用戶統計
             long currentUsers = activeSessionRepository.count();
             List<ActiveSession> sessions = activeSessionRepository.findAll();
-            long directorCount = sessions.stream().filter(s -> "director".equals(s.getUserRole())).count();
+            long managerCount = sessions.stream().filter(s -> "manager".equals(s.getUserRole())).count();
             long staffCount = sessions.stream().filter(s -> "staff".equals(s.getUserRole())).count();
 
             status.append("\n=== 當前用戶統計 ===\n");
             status.append("總用戶數: ").append(currentUsers).append("/").append(maxUsers).append("\n");
-            status.append("Director 用戶: ").append(directorCount).append("\n");
+            status.append("Manager 用戶: ").append(managerCount).append("\n");
             status.append("Staff 用戶: ").append(staffCount).append("\n");
 
             // 配置更新時間

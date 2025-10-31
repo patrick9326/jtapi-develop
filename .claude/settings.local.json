@@ -95,7 +95,13 @@
       "Bash(start \"Spring Boot - UnifiedPhone ActiveLineId Fix\" cmd /c \"./mvnw.cmd clean spring-boot:run\")",
       "Bash(dir:*)",
       "Bash(start \"Spring Boot - Buffer-Flush TXT Fix\" cmd /c \"./mvnw.cmd clean spring-boot:run\")",
-      "Bash(mvnw.cmd clean compile:*)"
+      "Bash(mvnw.cmd clean compile:*)",
+      "Bash(javac:*)",
+      "Bash(java:*)",
+      "Read(//c/Users/Patrick/.m2/repository/**)",
+      "Read(//c/Users/Patrick/Desktop/JTAPI/**)",
+      "Bash(ipconfig)",
+      "Read(//c/Users/Patrick/Downloads/GPT KT/**)"
     ],
     "deny": []
   }

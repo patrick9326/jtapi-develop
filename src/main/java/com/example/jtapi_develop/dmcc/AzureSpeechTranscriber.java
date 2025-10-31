@@ -45,6 +45,8 @@ public class AzureSpeechTranscriber {
 
     // Extension number for HTTP callback
     private String extension;
+    // UCID for tracking which line this call belongs to
+    private String ucid;
     private static final String CALLBACK_URL = "http://localhost:8080/api/dmcc/stt-callback";
 
     // *** 修改：改用 StringBuilder 暫存所有文字，通話結束時才寫入檔案 ***
@@ -318,7 +320,17 @@ public class AzureSpeechTranscriber {
      */
     public void updateCallId(String newCallId) {
         this.callId = newCallId;
-        System.out.println("[" + this.role + "] ✅ Call ID 已更新為: " + newCallId);
+
+        // 從 callId 解析出 UCID (格式: "UCID-extension-role")
+        try {
+            String[] parts = newCallId.split("-");
+            if (parts.length >= 1) {
+                this.ucid = parts[0];
+                System.out.println("[" + this.role + "] ✅ Call ID 已更新為: " + newCallId + ", UCID: " + this.ucid);
+            }
+        } catch (Exception e) {
+            System.err.println("[" + this.role + "] ⚠️ 無法從 callId 解析 UCID: " + e.getMessage());
+        }
     }
 
     /**
@@ -351,12 +363,13 @@ public class AzureSpeechTranscriber {
         }
 
         try {
-            // Create JSON payload
+            // Create JSON payload with UCID for line tracking
             String jsonPayload = String.format(
-                "{\"extension\":\"%s\",\"role\":\"%s\",\"text\":\"%s\"}",
+                "{\"extension\":\"%s\",\"role\":\"%s\",\"text\":\"%s\",\"ucid\":\"%s\"}",
                 this.extension,
                 this.role,
-                text.replace("\"", "\\\"")
+                text.replace("\"", "\\\""),
+                this.ucid != null ? this.ucid : "unknown"
             );
 
             // Send HTTP POST request to main process

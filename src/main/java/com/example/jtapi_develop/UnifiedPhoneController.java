@@ -936,4 +936,54 @@ public class UnifiedPhoneController {
         }
         return "參數錯誤";
     }
+
+    /**
+     * 接收並推送通話摘要到前端
+     * POST /api/unified-phone/push-summary
+     * @param request 包含 extension, lineId, summary
+     */
+    @PostMapping("/push-summary")
+    public Map<String, Object> pushCallSummary(@RequestBody Map<String, String> request) {
+        Map<String, Object> response = new HashMap<>();
+
+        try {
+            String extension = request.get("extension");
+            String lineId = request.get("lineId");
+            String summary = request.get("summary");
+            String ucid = request.get("ucid");
+
+            if (extension == null || summary == null) {
+                response.put("success", false);
+                response.put("message", "參數不完整");
+                return response;
+            }
+
+            System.out.println("[Summary] 收到摘要推送請求 - 分機: " + extension + ", 線路: " + lineId + ", UCID: " + ucid);
+            System.out.println("[Summary] 摘要內容長度: " + summary.length() + " 字元");
+
+            // 準備 SSE 事件數據
+            Map<String, String> eventData = new HashMap<>();
+            eventData.put("extension", extension);
+            eventData.put("lineId", lineId != null ? lineId : "unknown");
+            eventData.put("summary", summary);
+            eventData.put("ucid", ucid != null ? ucid : "unknown");
+            eventData.put("timestamp", String.valueOf(System.currentTimeMillis()));
+
+            // 透過 SSE 推送到前端
+            sseService.sendEvent(extension, "call_summary", eventData);
+
+            System.out.println("[Summary] ✅ 摘要已透過 SSE 推送到分機 " + extension);
+
+            response.put("success", true);
+            response.put("message", "摘要已成功推送");
+            return response;
+
+        } catch (Exception e) {
+            System.err.println("[Summary] ❌ 推送摘要失敗: " + e.getMessage());
+            e.printStackTrace();
+            response.put("success", false);
+            response.put("message", "推送失敗: " + e.getMessage());
+            return response;
+        }
+    }
 }

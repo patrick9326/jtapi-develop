@@ -52,13 +52,14 @@ public class TxtMerger {
      *
      * @param ucid 通話的 UCID
      * @param extension 分機號碼
+     * @return 合併後的檔案路徑，如果失敗則返回 null
      */
-    public static void mergeCallTranscripts(String ucid, String extension) {
+    public static String mergeCallTranscripts(String ucid, String extension) {
         try {
             File recordingDir = new File(RECORDING_DIR);
             if (!recordingDir.exists()) {
                 System.err.println("[TxtMerger] 轉錄目錄不存在: " + RECORDING_DIR);
-                return;
+                return null;
             }
 
             System.out.println("[TxtMerger] ========================================");
@@ -71,7 +72,7 @@ public class TxtMerger {
 
             if (files == null || files.length == 0) {
                 System.out.println("[TxtMerger] 沒有找到 UCID " + ucid + " 的轉錄檔案");
-                return;
+                return null;
             }
 
             System.out.println("[TxtMerger] 找到 " + files.length + " 個轉錄檔案:");
@@ -101,7 +102,7 @@ public class TxtMerger {
 
             if (agentFiles.isEmpty() && customerFiles.isEmpty()) {
                 System.out.println("[TxtMerger] 沒有找到可合併的檔案");
-                return;
+                return null;
             }
 
             // *** 核心修改：將所有內容讀取到 List，並按時間戳記排序 ***
@@ -144,14 +145,22 @@ public class TxtMerger {
                     writer.write(line.fullLine);
                     writer.write("\n");
                 }
+                // 強制刷新緩衝區到磁碟
+                writer.flush();
             }
 
             System.out.println("[TxtMerger] ✅ 合併完成: " + outputFileName);
+            System.out.println("[TxtMerger] 📁 檔案路徑: " + outputFile.getAbsolutePath());
+            System.out.println("[TxtMerger] 📊 檔案大小: " + outputFile.length() + " bytes");
             System.out.println("[TxtMerger] ========================================");
+
+            // 返回合併後的檔案完整路徑
+            return outputFile.getAbsolutePath();
 
         } catch (Exception e) {
             System.err.println("[TxtMerger] 合併失敗: " + e.getMessage());
             e.printStackTrace();
+            return null;
         }
     }
 }
